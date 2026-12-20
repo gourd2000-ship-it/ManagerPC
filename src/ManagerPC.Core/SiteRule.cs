@@ -20,8 +20,9 @@ public static class SiteRules
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var site in sites)
         {
-            if (string.IsNullOrWhiteSpace(site.Id) || !ids.Add(site.Id))
-                errors.Add("Missing or duplicate site ID.");
+            if (string.IsNullOrWhiteSpace(site.Id) || site.Id.Length > 64 ||
+                site.Id.Any(c => !char.IsLetterOrDigit(c) && c is not '-' and not '_') || !ids.Add(site.Id))
+                errors.Add("Invalid or duplicate site ID.");
             if (string.IsNullOrWhiteSpace(site.Name))
                 errors.Add("Missing site name.");
             if (!TryHttps(site.StartUrl, out var start))

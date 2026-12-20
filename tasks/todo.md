@@ -2,7 +2,7 @@
 
 [PRD](../PRD.md) · [제작 방향](plan.md) · [설계 원문](../managerpc_v2_2_brave_chrome.md)
 
-**전체 구조 9개 → 공통 기능 14개 → 개별 기능 12개** 순서로 총 35개를 진행한다. 첫 작업은 A01이다. 모든 체크박스는 구현 전 상태다. 각 구간의 점검을 통과한 뒤 다음 구간으로 진행한다.
+**전체 구조 9개 → 공통 기능 14개 → 개별 기능 12개** 순서로 총 35개를 진행한다. [구조 검증 현황](../docs/structure-status.md)과 [공통 기능 현황](../docs/common-progress.md)에 실기 검증과 자동 시험을 구분한다.
 
 ## 작업 방법
 
@@ -85,6 +85,8 @@ dotnet run --project .\src\ManagerPC.Service\ManagerPC.Service.csproj -- --simul
 
 ## 2. 공통 기능 (B01–B14)
 
+> [부모 인증과 승인 저장](../docs/approval.md) 구현 후 B03·B04 자동 시험을 통과했다. B01·B02의 대상 기기 계정 분리 검증과 B03 이후 점검은 남아 있다.
+
 - [ ] **B01 · 로컬 저장소와 감사 기록 초기화** (M)
   - 선행 A09 · 근거 R01 R07
   - 완료 기준 — 서비스만 쓰는 SQLite(WAL, `synchronous=NORMAL`)에 설정·날짜 원장·승인·감사 테이블을 생성한다. 감사 기록 쓰기와 부모 전용 조회를 구현한다.
@@ -97,7 +99,7 @@ dotnet run --project .\src\ManagerPC.Service\ManagerPC.Service.csproj -- --simul
   - 검증 — 자녀가 부모 SID를 메시지에 넣거나 관리자 명령을 보내도 거절되고 상태 조회만 성공하는지 시험한다.
   - 예상 파일 — `Core/Commands.cs`, `Service/Ipc/PipeServer.cs`, `Service/Ipc/Caller.cs`, `Tests/PipeTests.cs`
 
-- [ ] **B03 · 앱 전용 암호 관리와 실패 대기** (M)
+- [x] **B03 · 앱 전용 암호 관리와 실패 대기** (M)
   - 선행 B01 B02 · 근거 R02 AT02
   - 완료 기준 — Argon2id로 기기별 암호를 등록·검증하고 연속 5회 실패부터 지수 대기를 DB에 저장한다.
   - 검증 — 가상 시계로 실패 4회와 5회 경계, 재기동, 대기 종료 후 정상 인증과 감사 기록을 확인한다.
@@ -105,7 +107,7 @@ dotnet run --project .\src\ManagerPC.Service\ManagerPC.Service.csproj -- --simul
 
 > **B03 이후 점검** — 자녀의 관리자 권한 접근이 차단되고 재기동 후에도 실패 대기가 유지된다.
 
-- [ ] **B04 · 단일 트랜잭션 일회 승인 처리** (M)
+- [x] **B04 · 단일 트랜잭션 일회 승인 처리** (M)
   - 선행 B03 · 근거 R02 AT02
   - 완료 기준 — Agent의 단일 Named Pipe 호출을 처리한다. OS 토큰의 SID·세션 확인 후 `requestId`(GUID) UNIQUE 검사, 암호·실패 대기·사이트·내보내기 검증, 승인 원장과 감사 반영을 하나의 SQLite 트랜잭션으로 처리한다.
   - 검증 — 동일 ID 동시 전송, 잘못된 암호, 유효하지 않은 옵션, DB 쓰기 실패 시 중복 지급이 없고 인증 실패 횟수가 정확한지 확인한다.

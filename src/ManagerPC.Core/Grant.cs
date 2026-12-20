@@ -1,0 +1,11 @@
+using System.Text.Json.Serialization;
+
+namespace ManagerPC.Core;
+
+public enum GrantKind { General, Homework, ChangeSites, Extend, Shorten, Cancel }
+public enum GrantResult { Granted, BadPassword, Throttled, Duplicate, Invalid, NotConfigured }
+
+public sealed record GrantRequest([property: JsonPropertyName("requestId")] Guid Id,
+    GrantKind Kind, int Minutes, string[] SiteIds, bool Export);
+public sealed record HomeworkGrant(DateTimeOffset Deadline, string[] SiteIds, bool Export);
+public sealed record GrantStatus(bool Configured, long ExtraSeconds, HomeworkGrant? Homework, DateTimeOffset? RetryAt);

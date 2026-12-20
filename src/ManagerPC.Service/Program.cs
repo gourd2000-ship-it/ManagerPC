@@ -1,9 +1,32 @@
 using ManagerPC.Core;
 using ManagerPC.Service;
+using ManagerPC.Service.Ipc;
+using Microsoft.Extensions.Hosting.WindowsServices;
+using System.Security.Principal;
 
-if (!args.Contains("--simulate", StringComparer.Ordinal))
+if (OperatingSystem.IsWindows() && args is ["--approval", .. var command])
 {
-    Console.Error.WriteLine("Production mode is not implemented. Use --simulate.");
+    Environment.ExitCode = await ApprovalConsole.RunAsync(command);
+    return;
+}
+
+if (OperatingSystem.IsWindows() && args is ["--approval-service", var parentSid, var childSid] &&
+    WindowsServiceHelpers.IsWindowsService())
+{
+    var parent = new SecurityIdentifier(parentSid);
+    var child = new SecurityIdentifier(childSid);
+    ApprovalWorker.ValidateAccounts(parent, child);
+    var builder = Host.CreateApplicationBuilder();
+    builder.Services.AddWindowsService(options => options.ServiceName = "ManagerPC");
+    builder.Services.AddSingleton<IHostedService>(new ApprovalWorker(parent, child));
+    await builder.Build().RunAsync();
+    return;
+}
+
+if (args is not ["--simulate"])
+{
+    Console.Error.WriteLine("Use --simulate for development. --approval-service requires Windows Service Control Manager.");
+    Environment.ExitCode = 2;
     return;
 }
 

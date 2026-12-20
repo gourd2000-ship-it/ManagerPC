@@ -2,9 +2,13 @@ using Microsoft.Data.Sqlite;
 
 namespace ManagerPC.Service.Storage;
 
-public enum AuditKind { ApprovalGranted, ApprovalCancelled, AuthenticationFailed, PolicyError }
+public enum AuditKind
+{
+    ApprovalGranted, ApprovalCancelled, AuthenticationFailed, PolicyError,
+    AuthenticationThrottled, ApprovalRejected, PasswordChanged
+}
 
-// This storage layer has no authorization boundary. Only the service should own the database.
+// The service owns the data directory. Callers never send a database path over IPC.
 public sealed class Database(string filePath)
 {
     private readonly string connectionString = new SqliteConnectionStringBuilder
@@ -33,6 +37,14 @@ public sealed class Database(string filePath)
             CREATE TABLE IF NOT EXISTS daily_usage (date TEXT PRIMARY KEY, used_seconds INTEGER NOT NULL CHECK (used_seconds >= 0));
             CREATE TABLE IF NOT EXISTS approvals (request_id TEXT PRIMARY KEY, kind TEXT NOT NULL, expires_utc TEXT);
             CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, occurred_utc TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS credentials (
+                id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB NOT NULL, digest BLOB NOT NULL,
+                failures INTEGER NOT NULL DEFAULT 0, retry_ms INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS requests (
+                request_id TEXT PRIMARY KEY, result TEXT NOT NULL, audit_id INTEGER NOT NULL REFERENCES audit(id),
+                action TEXT NOT NULL, minutes INTEGER NOT NULL, sites TEXT NOT NULL, export INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS extra_time (
+                day TEXT PRIMARY KEY, seconds INTEGER NOT NULL CHECK(seconds>=0));
             """;
         command.ExecuteNonQuery();
     }
