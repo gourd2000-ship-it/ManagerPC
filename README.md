@@ -10,3 +10,5 @@ dotnet run --project .\src\ManagerPC.Service\ManagerPC.Service.csproj -- --simul
 ```
 
 다른 터미널에서 `dotnet run --project .\src\ManagerPC.Agent\ManagerPC.Agent.csproj`를 실행하면 모의 서비스 상태를 확인한다. 서비스 중지는 Ctrl+C다. 같은 사용자로 실행하는 개발용 통신이며 실제 서비스의 계정 간 통신과 권한 검증은 아직 구현되지 않았다.
+
+공통 기능의 구현과 남은 작업은 [공통 기능 진행 현황](docs/common-progress.md)을 참고한다.

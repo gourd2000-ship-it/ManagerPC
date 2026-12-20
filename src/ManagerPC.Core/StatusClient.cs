@@ -12,9 +12,9 @@ public static class StatusClient
         try
         {
             await client.ConnectAsync(cancellation.Token);
-            using var writer = new StreamWriter(client, leaveOpen: true) { AutoFlush = true };
             using var reader = new StreamReader(client, leaveOpen: true);
-            await writer.WriteLineAsync(SimulationProtocol.StatusRequest);
+            var request = System.Text.Encoding.UTF8.GetBytes(SimulationProtocol.StatusRequest + "\n");
+            await client.WriteAsync(request, cancellation.Token);
             var response = await reader.ReadLineAsync(cancellation.Token);
             return response == SimulationProtocol.WaitingResponse
                 ? new(ConnectionState.Connected, SessionState.WaitingForApproval)

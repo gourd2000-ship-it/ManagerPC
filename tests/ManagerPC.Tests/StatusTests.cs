@@ -41,9 +41,8 @@ public class StatusTests
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly))
         {
             await client.ConnectAsync(cancellation.Token);
-            using var writer = new StreamWriter(client, leaveOpen: true) { AutoFlush = true };
             using var reader = new StreamReader(client, leaveOpen: true);
-            await writer.WriteLineAsync("APPROVE");
+            await client.WriteAsync(System.Text.Encoding.UTF8.GetBytes("APPROVE\n"), cancellation.Token);
             Assert.Null(await reader.ReadLineAsync(cancellation.Token));
         }
 
