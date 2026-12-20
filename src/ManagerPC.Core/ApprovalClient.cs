@@ -4,7 +4,7 @@ using System.Runtime.Versioning;
 using System.Security.Principal;
 using System.Text;
 
-namespace ManagerPC.Service.Ipc;
+namespace ManagerPC.Core;
 
 [SupportedOSPlatform("windows")]
 public static class ApprovalClient
@@ -21,7 +21,7 @@ public static class ApprovalClient
         return await ReadAsync(pipe, 2 * 1024 * 1024, token);
     }
 
-    internal static async Task<string> ReadAsync(Stream pipe, int limit, CancellationToken token)
+    public static async Task<string> ReadAsync(Stream pipe, int limit, CancellationToken token)
     {
         var prefix = new byte[4];
         await pipe.ReadExactlyAsync(prefix, token);
@@ -32,7 +32,7 @@ public static class ApprovalClient
         return Encoding.UTF8.GetString(bytes);
     }
 
-    internal static async Task WriteAsync(Stream pipe, string message, CancellationToken token)
+    public static async Task WriteAsync(Stream pipe, string message, CancellationToken token)
     {
         var body = Encoding.UTF8.GetBytes(message);
         var prefix = new byte[4];

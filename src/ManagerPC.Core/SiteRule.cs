@@ -7,7 +7,8 @@ public sealed record SiteRule(
     bool Enabled,
     bool AllowExport,
     IReadOnlyList<string> AllowedUrls,
-    IReadOnlyList<string> MicrophoneOrigins);
+    IReadOnlyList<string> MicrophoneOrigins,
+    int Revision = 1);
 
 public static class SiteRules
 {
@@ -23,7 +24,7 @@ public static class SiteRules
             if (string.IsNullOrWhiteSpace(site.Id) || site.Id.Length > 64 ||
                 site.Id.Any(c => !char.IsLetterOrDigit(c) && c is not '-' and not '_') || !ids.Add(site.Id))
                 errors.Add("Invalid or duplicate site ID.");
-            if (string.IsNullOrWhiteSpace(site.Name))
+            if (site.Revision < 1 || string.IsNullOrWhiteSpace(site.Name) || site.Name.Length > 100)
                 errors.Add("Missing site name.");
             if (!TryHttps(site.StartUrl, out var start))
                 errors.Add("Invalid start URL.");
@@ -56,7 +57,9 @@ public static class SiteRules
             !Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
             uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo) ||
             !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment) ||
-            uri.HostNameType != UriHostNameType.Dns)
+            uri.HostNameType != UriHostNameType.Dns || !uri.IdnHost.Contains('.') ||
+            uri.IdnHost.EndsWith('.') || uri.IdnHost.Contains('_') || value.Contains('\\') ||
+            value.Any(char.IsControl) || uri.Port < 1)
             return false;
         var host = uri.IdnHost.TrimEnd('.');
         if (BlockedHosts.Any(blocked => host.Equals(blocked, StringComparison.OrdinalIgnoreCase) ||

@@ -1,11 +1,42 @@
-<Window x:Class="ManagerPC.Agent.MainWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="ManagerPC 자녀 화면" Height="240" Width="440" WindowStartupLocation="CenterScreen">
-    <StackPanel Margin="24">
-        <TextBlock FontSize="22" FontWeight="Bold" Text="ManagerPC 개발 미리보기" />
-        <TextBlock x:Name="StatusText" Margin="0,20,0,0" FontSize="16" Text="서비스 연결 확인 중..." />
-        <TextBlock Margin="0,15,0,0" TextWrapping="Wrap" Text="시간 제한과 잠금 기능은 아직 구현되지 않았습니다." />
-        <Button Content="상태 새로고침" Margin="0,15,0,0" Padding="10,5" HorizontalAlignment="Left" Click="Refresh_Click" />
-    </StackPanel>
+<Window x:Class="ManagerPC.Agent.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="ManagerPC · 내 시간" Width="470" Height="706" MinWidth="380" MinHeight="360"
+ WindowStartupLocation="CenterScreen" Background="#EDF4F1" Foreground="#133B39" FontFamily="Malgun Gothic" FontSize="14">
+ <Window.Resources><ResourceDictionary Source="/ManagerPC.Agent;component/Theme.xaml"/></Window.Resources>
+ <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch">
+ <StackPanel Margin="18,18,18,12" MaxWidth="480" VerticalAlignment="Center">
+ <DockPanel Margin="3,0,3,14">
+ <TextBlock Text="MANAGER PC" FontWeight="Bold" Foreground="#186B60"/>
+ <TextBlock x:Name="Connection" HorizontalAlignment="Right" Foreground="#446766" Text="연결 확인 중"/>
+ </DockPanel>
+ <Border Background="#123E41" CornerRadius="18" Padding="20,16">
+ <StackPanel>
+ <TextBlock x:Name="Mode" Text="사용 시간 확인 중" FontWeight="SemiBold" FontSize="17" Foreground="#A9E9D4"/>
+ <TextBlock x:Name="TimeLeft" Text="—" FontFamily="Segoe UI" FontSize="48" FontWeight="SemiBold" Foreground="White"/>
+ <TextBlock x:Name="Description" Foreground="#D5E9E6" TextWrapping="Wrap"/>
+ <TextBlock x:Name="Warning" Foreground="#FFE398" FontWeight="Bold" TextWrapping="Wrap"/>
+ </StackPanel></Border>
+ <Border Background="White" Padding="20" Margin="0,14,0,0" CornerRadius="14">
+ <StackPanel x:Name="Form">
+ <TextBlock Text="부모 승인" FontSize="18" FontWeight="Bold"/>
+ <ComboBox x:Name="Kind" SelectedIndex="0" SelectionChanged="SelectKind">
+ <ComboBoxItem Content="오늘 일반 시간 추가"/><ComboBoxItem Content="새 숙제 시작"/>
+ <ComboBoxItem Content="숙제 사이트와 내보내기 변경"/><ComboBoxItem Content="숙제 시간 연장"/>
+ <ComboBoxItem Content="숙제 시간 단축"/><ComboBoxItem Content="숙제 취소"/>
+ </ComboBox>
+ <StackPanel x:Name="Picker" Visibility="Collapsed">
+ <TextBlock Text="사용할 학습 사이트" FontWeight="SemiBold"/>
+ <WrapPanel x:Name="Choices"/>
+ <TextBlock x:Name="Empty" Text="부모 화면에서 학습 사이트를 먼저 켜 주세요." Foreground="#91452A"/>
+ <CheckBox x:Name="Export" Visibility="Collapsed" Content="파일 내보내기 허용 (선택한 사이트 전체)"/>
+ </StackPanel>
+ <StackPanel x:Name="Amount"><TextBlock Text="시간 (분)  ·  직접 입력 가능"/>
+ <ComboBox x:Name="Minutes" IsEditable="True" Text="30"><ComboBoxItem Content="10"/><ComboBoxItem Content="30"/><ComboBoxItem Content="60"/></ComboBox>
+ </StackPanel>
+ <TextBlock Text="부모 전용 암호"/><PasswordBox x:Name="Secret" MaxLength="1024"/>
+ <Button x:Name="Submit" Content="승인 요청" Click="Send" IsDefault="True" Margin="0,4"/>
+ <TextBlock x:Name="Message" Foreground="#924022" TextWrapping="Wrap" Margin="0,6,0,0"/>
+ </StackPanel>
+ </Border>
+ <TextBlock x:Name="Help" TextWrapping="Wrap" Margin="5,12,5,4" Foreground="#486764" Text="시간이 끝나면 앱이 닫힐 수 있으니 미리 저장하세요."/>
+ </StackPanel></ScrollViewer>
 </Window>

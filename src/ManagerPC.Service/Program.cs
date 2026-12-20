@@ -4,13 +4,39 @@ using ManagerPC.Service.Ipc;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using System.Security.Principal;
 
+if (args is ["--policy-json", var file, var ids, "true" or "false"])
+{
+    try
+    {
+        var sites = new ManagerPC.Service.Sites.SiteStore(file).Read();
+        var policy = ChromePolicy.Probe(sites.Sites.ToArray(), ids, args[3] == "true");
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(policy));
+    }
+    catch (Exception ex) when (ex is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine("Check site file, active site IDs and export permission.");
+        Environment.ExitCode = 2;
+    }
+    return;
+}
+
+if (OperatingSystem.IsWindows() && args is ["--preview"])
+{
+    using var stop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+    if (Console.IsInputRedirected)
+        _ = Task.Run(async () => { if (await Console.In.ReadLineAsync() == "stop") stop.Cancel(); });
+    await FamilyHost.Preview(stop.Token);
+    return;
+}
+
 if (OperatingSystem.IsWindows() && args is ["--approval", .. var command])
 {
     Environment.ExitCode = await ApprovalConsole.RunAsync(command);
     return;
 }
 
-if (OperatingSystem.IsWindows() && args is ["--approval-service", var parentSid, var childSid] &&
+if (OperatingSystem.IsWindows() && args is ["--approval-service" or "--managed-service", var parentSid, var childSid] &&
     WindowsServiceHelpers.IsWindowsService())
 {
     var parent = new SecurityIdentifier(parentSid);
@@ -18,7 +44,7 @@ if (OperatingSystem.IsWindows() && args is ["--approval-service", var parentSid,
     ApprovalWorker.ValidateAccounts(parent, child);
     var builder = Host.CreateApplicationBuilder();
     builder.Services.AddWindowsService(options => options.ServiceName = "ManagerPC");
-    builder.Services.AddSingleton<IHostedService>(new ApprovalWorker(parent, child));
+    builder.Services.AddSingleton<IHostedService>(new ApprovalWorker(parent, child, args[0] == "--managed-service"));
     await builder.Build().RunAsync();
     return;
 }

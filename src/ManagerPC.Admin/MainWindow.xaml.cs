@@ -1,23 +1,142 @@
-﻿using System.Text;
+using ManagerPC.Core;
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Navigation;
-using System.Windows.Shapes;
 
 namespace ManagerPC.Admin;
 
-/// <summary>
-/// Interaction logic for MainWindow.xaml
-/// </summary>
 public partial class MainWindow : Window
 {
-    public MainWindow()
+    private readonly FamilyClient client;
+    private bool busy, stopped, first = true;
+    private string? file;
+    private sealed class Row(int index, DayPlan p)
     {
-        InitializeComponent();
+        public string Day => "일월화수목금토"[index] + "요일";
+        public string Minutes { get; set; } = p.Minutes.ToString();
+        public string Start { get; set; } = Time(p.Start);
+        public string End { get; set; } = Time(p.End);
+        static string Time(int value) => $"{value / 60:00}:{value % 60:00}";
+        static int Parse(string text) => text == "24:00" ? 1440 :
+            TimeOnly.TryParseExact(text, "HH:mm", out var time) ? time.Hour * 60 + time.Minute : throw new ArgumentException();
+        public DayPlan Plan() => new(int.Parse(Minutes), Parse(Start), Parse(End));
     }
+    public MainWindow() : this(FamilyClient.Local(true)) { }
+    public MainWindow(FamilyClient client)
+    {
+        this.client = client;
+        InitializeComponent();
+        Loaded += async (_, _) => await Run(RefreshAsync);
+    }
+    private async Task Run(Func<Task> work, string notice = "")
+    {
+        if (busy) return;
+        busy = true; IsEnabled = false;
+        try { await work(); Notice.Text = notice; }
+        catch (InvalidOperationException ex) { Notice.Text = ex.Message; }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)
+        { Notice.Text = "한도는 0~1440분, 시간은 08:00 형식으로 입력하세요. 시작과 종료는 달라야 합니다."; }
+        catch (Exception) { Notice.Text = "서비스 연결이나 파일 접근 권한을 확인하세요. 변경 결과는 새로 고침으로 확인하세요."; }
+        finally { IsEnabled = true; busy = false; }
+    }
+    public async Task RefreshAsync()
+    {
+        var info = await client.Status();
+        TitleLine.Text = info.Child;
+        Summary.Text = (info.Stopped ? "사용 중지" : info.ClockHold ? "시계 확인 필요" : info.Mode switch
+        {
+            OperatingMode.General => "일반 사용",
+            OperatingMode.Homework => "숙제 중",
+            _ => "승인 대기"
+        })
+            + $"    ·    오늘 남은 일반 시간 {info.Remaining / 60}분 {info.Remaining % 60}초";
+        Detail.Text = info.Fault ?? (FamilyClient.Preview ? "미리보기 • 시험용 암호만 입력하세요. 종료하면 데이터가 사라집니다." :
+            info.Enforcing ? "사용 제한 적용 모드" : "시험 모드 • 앱과 브라우저를 제한하지 않습니다.");
+        Stop.Content = (stopped = info.Stopped) ? "중지 해제" : "사용 중지";
+        Clock.Visibility = info.ClockHold ? Visibility.Visible : Visibility.Collapsed;
+        Sites.ItemsSource = info.Sites;
+        if (first || Plans.ItemsSource == null)
+            Plans.ItemsSource = info.Week.Select((d, i) => new Row(i, d)).ToList();
+        if (first && !info.Configured) Tabs.SelectedIndex = 3;
+        first = false;
+    }
+    async Task Change(object cmd) { await client.Command(cmd); await RefreshAsync(); }
+    async void Reload(object sender, RoutedEventArgs e) => await Run(async () => { Plans.ItemsSource = null; await RefreshAsync(); });
+    async void Pause(object sender, RoutedEventArgs e)
+    {
+        if (!stopped && MessageBox.Show(this, "사용을 중지하면 숙제와 추가 시간이 취소됩니다. 계속할까요?", "사용 중지", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        await Run(() => Change(new { action = "stop", enabled = !stopped }));
+    }
+    async void Confirm(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show(this, "Windows 날짜와 시간을 확인하셨나요? 기존 숙제는 취소됩니다.", "시계 확인", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+            await Run(() => Change(new { action = "confirmClock" }));
+    }
+    async void SaveDays(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        Plans.CommitEdit(DataGridEditingUnit.Cell, true); Plans.CommitEdit(DataGridEditingUnit.Row, true);
+        var days = Plans.ItemsSource.Cast<Row>().Select(r => r.Plan()).ToArray();
+        Week.Validate(days); await Change(new { action = "schedule", days });
+    }, "일정을 저장했습니다.");
+    public async Task SavePasswordAsync()
+    {
+        var password = Secret.Password; var repeat = Repeat.Password;
+        Secret.Clear(); Repeat.Clear();
+        if (string.IsNullOrWhiteSpace(password) || password != repeat) throw new InvalidOperationException("두 암호를 동일하게 입력하세요.");
+        await Change(new { action = "password", password });
+        Tabs.SelectedIndex = 0;
+    }
+    async void SavePassword(object sender, RoutedEventArgs e) => await Run(SavePasswordAsync, "암호를 저장했습니다.");
+    async void Toggle(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        if (Sites.SelectedItem is not SiteChoice site) throw new InvalidOperationException("목록에서 사이트를 선택하세요.");
+        await Change(new { action = "toggle", site = site.Id, enabled = !site.Enabled });
+    }, "사이트 사용 상태를 변경했습니다. 편집 중인 파일이 있다면 변경 내용을 확인하세요.");
+    async void OpenSites(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagerPC", FamilyClient.Preview ? "Preview" : "Admin");
+        Directory.CreateDirectory(folder);
+        file = Path.Combine(folder, "sites.json");
+        if (!File.Exists(file) || MessageBox.Show(this, "기존 편집본을 서비스의 현재 설정으로 바꿀까요? 아니요를 누르면 편집본을 계속 사용합니다.", "사이트 편집", MessageBoxButton.YesNo) == MessageBoxResult.Yes) await File.WriteAllTextAsync(file, await client.SiteFile());
+        Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "notepad.exe")) { ArgumentList = { file } });
+    }, "부모 계정의 편집본입니다. 저장 후 검증해 주세요.");
+    async void Import(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        if (file == null) throw new InvalidOperationException("sites.json 열기로 편집본을 준비하세요.");
+        if (new FileInfo(file).Length > 200000) throw new InvalidOperationException("설정 파일이 너무 큽니다.");
+        await Change(new { action = "import", json = await File.ReadAllTextAsync(file) });
+    }, "검증한 사이트 설정을 적용했습니다.");
+    static string Label(string? s) => s switch
+    {
+        "PasswordChanged" => "암호 설정",
+        "ApprovalGranted" => "승인",
+        "ApprovalCancelled" => "취소",
+        "ApprovalRejected" => "거절",
+        "AuthenticationFailed" => "암호 오류",
+        "AuthenticationThrottled" => "인증 대기",
+        "ManualStop" => "수동 중지",
+        "Resumed" => "중지 해제",
+        "ClockConfirmed" => "시계 확인",
+        "PolicyError" => "정책 오류",
+        "General" => "일반 연장",
+        "Homework" => "숙제",
+        "ChangeSites" => "사이트 변경",
+        "Extend" => "시간 연장",
+        "Shorten" => "시간 단축",
+        "Cancel" => "숙제 취소",
+        _ => s ?? "—"
+    };
+    async void LoadAudit(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        HistoryGrid.ItemsSource = (await client.Audit()).Select(x => new
+        {
+            At = x.At.ToOffset(TimeSpan.FromHours(9)).ToString("yyyy-MM-dd HH:mm:ss"),
+            Event = Label(x.Kind),
+            Action = Label(x.Action),
+            x.Minutes,
+            Sites = string.Join(", ", x.SiteIds),
+            x.Export
+        }).ToList();
+    });
 }

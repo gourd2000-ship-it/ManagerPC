@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <ProjectReference Include="..\ManagerPC.Core\ManagerPC.Core.csproj" />
@@ -12,4 +12,5 @@
     <UseWPF>true</UseWPF>
   </PropertyGroup>
 
+  <ItemGroup><Page Include="../Theme.xaml" Link="Theme.xaml" /></ItemGroup>
 </Project>

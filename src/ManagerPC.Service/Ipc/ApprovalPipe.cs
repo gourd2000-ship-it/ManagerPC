@@ -13,7 +13,7 @@ namespace ManagerPC.Service.Ipc;
 
 [SupportedOSPlatform("windows")]
 public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool parent,
-    GrantHandler handler, Func<uint> activeSession)
+    GrantHandler handler, Func<uint> activeSession, FamilySession? family = null)
 {
     public const string ParentName = "ManagerPC.Approval.Parent.v1";
     public const string ChildName = "ManagerPC.Approval.Child.v1";
@@ -29,6 +29,10 @@ public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool 
 
     private sealed class Command
     {
+        public bool? Enabled { get; init; }
+        public string? Json { get; init; }
+        public string? Site { get; init; }
+        public DayPlan[]? Days { get; init; }
         public required string Action { get; init; }
         public string? Password { get; init; }
         public GrantRequest? Request { get; init; }
@@ -68,17 +72,33 @@ public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool 
     private string Dispatch(string json)
     {
         var command = JsonSerializer.Deserialize<Command>(json, Json);
+        if (family != null && parent && command is { Password: null, Request: null })
+        {
+            switch (command)
+            {
+                case { Action: "schedule", Days: { } days }: family.Schedule(days); break;
+                case { Action: "stop", Enabled: bool stop }: family.Stop(stop); break;
+                case { Action: "confirmClock" }: family.ConfirmClock(); break;
+                case { Action: "import", Json: string data }: family.Import(data); break;
+                case { Action: "toggle", Site: string id, Enabled: bool enabled }: family.Toggle(id, enabled); break;
+                case { Action: "sites" }: return JsonSerializer.Serialize(new { json = family.SiteJson() });
+                case { Action: "status" or "audit" }: break;
+                default: return Denied;
+            }
+            if (command.Action is not ("status" or "audit")) return """{"result":"Updated"}""";
+        }
         switch (command)
         {
             case { Action: "status", Password: null, Request: null }:
+                if (family != null) return JsonSerializer.Serialize(family.Snapshot(), Json);
                 return JsonSerializer.Serialize(handler.Status(), Json);
             case { Action: "audit", Password: null, Request: null } when parent:
                 return JsonSerializer.Serialize(handler.Audit(), Json);
             case { Action: "password", Password: string secret, Request: null } when parent:
-                handler.SetPassword(secret);
+                if (family != null) family.Password(secret); else handler.SetPassword(secret);
                 return """{"result":"Updated"}""";
             case { Action: "grant", Password: string password, Request: { } request } when !parent:
-                return JsonSerializer.Serialize(new { result = handler.Submit(request, password) }, Json);
+                return JsonSerializer.Serialize(new { result = family?.Grant(request, password) ?? handler.Submit(request, password) }, Json);
             default:
                 return Denied;
         }
@@ -97,7 +117,7 @@ public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool 
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
                 timeout.CancelAfter(TimeSpan.FromSeconds(5));
                 var token = timeout.Token;
-                var payload = await ApprovalClient.ReadAsync(pipe, 32768, token);
+                var payload = await ApprovalClient.ReadAsync(pipe, parent ? 1024 * 1024 : 32768, token);
                 string response;
                 try { response = IsAuthorized(pipe) ? Dispatch(payload) : Denied; }
                 catch (Exception ex) when (ex is JsonException or ArgumentException or UnauthorizedAccessException)

@@ -9,6 +9,7 @@ public sealed class SiteStore(string path)
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
+        PropertyNameCaseInsensitive = false,
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
     };
 
@@ -28,14 +29,21 @@ public sealed class SiteStore(string path)
                 if (site.ValueKind != JsonValueKind.Object ||
                     !Has(site, "id", JsonValueKind.String) || !Has(site, "name", JsonValueKind.String) ||
                     !Has(site, "startUrl", JsonValueKind.String) || !HasBoolean(site, "enabled") ||
-                    !HasBoolean(site, "allowExport") || !Has(site, "allowedUrls", JsonValueKind.Array) ||
-                    !Has(site, "microphoneOrigins", JsonValueKind.Array))
+                    (site.TryGetProperty("allowExport", out _) && !HasBoolean(site, "allowExport")) || !Has(site, "allowedUrls", JsonValueKind.Array) ||
+                    (site.TryGetProperty("microphoneOrigins", out _) && !Has(site, "microphoneOrigins", JsonValueKind.Array)))
                     throw new InvalidDataException("Incomplete site entry.");
             }
 
             var config = JsonSerializer.Deserialize<SiteConfiguration>(json, Options)
                 ?? throw new InvalidDataException("Missing site configuration.");
-            if (config.Sites.Any(s => s is null || s.AllowedUrls is null || s.MicrophoneOrigins is null ||
+            for (int index = 0; index < config.Sites.Count; index++)
+            {
+                var rule = config.Sites[index];
+                if (rule.MicrophoneOrigins == null) config.Sites[index] = rule with { MicrophoneOrigins = [] };
+            }
+            if (config.Sites.Count > 100 || config.Sites.Sum(s => s.AllowedUrls.Count) > 1000 ||
+                config.Sites.Sum(s => s.MicrophoneOrigins.Count) > 1000 ||
+                config.Sites.Any(s => s is null || s.AllowedUrls is null || s.MicrophoneOrigins is null ||
                 s.AllowedUrls.Any(u => u is null) || s.MicrophoneOrigins.Any(u => u is null)) ||
                 SiteRules.Validate(config.Sites).Count != 0)
                 throw new InvalidDataException("Invalid site rules.");

@@ -1,18 +1,16 @@
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Principal;
-using ManagerPC.Service.Auth;
+using ManagerPC.Service.Windows;
+using ManagerPC.Core;
+using Microsoft.Win32;
 using ManagerPC.Service.Sites;
 using ManagerPC.Service.Storage;
 
 namespace ManagerPC.Service.Ipc;
 
 [SupportedOSPlatform("windows")]
-public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier child) : BackgroundService
+public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier child, bool managed = false) : BackgroundService
 {
-    [DllImport("kernel32.dll")]
-    private static extern uint WTSGetActiveConsoleSessionId();
-
     public static void ValidateAccounts(SecurityIdentifier parent, SecurityIdentifier child)
     {
         if (parent == child || !parent.IsAccountSid() || !child.IsAccountSid())
@@ -28,15 +26,52 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
             "ManagerPC.Approval." + child.Value);
         var db = ApprovalStorage.Open(path, identity.User!);
         var sitesPath = Path.Combine(path, "sites.json");
-        var sites = new SiteStore(sitesPath);
-        if (!File.Exists(sitesPath)) sites.Replace("""{"schemaVersion":1,"sites":[]}""");
-        var handler = new GrantHandler(db, () => sites.Read().Sites, TimeProvider.System);
+        if (!File.Exists(sitesPath)) new SiteStore(sitesPath).Replace(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sites.json")));
+        var family = new FamilySession(db, path, TimeProvider.System, child.Translate(typeof(NTAccount)).Value)
+        { Enforcing = managed, AwakeTicks = WindowsSession.AwakeTicks };
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        var admin = new ApprovalPipe(ApprovalPipe.ParentName, parent, true, handler, WTSGetActiveConsoleSessionId);
-        var agent = new ApprovalPipe(ApprovalPipe.ChildName, child, false, handler, WTSGetActiveConsoleSessionId);
-        var listeners = new[] { admin.RunAsync(stop.Token), agent.RunAsync(stop.Token) };
-        await Task.WhenAny(listeners);
-        stop.Cancel();
-        await Task.WhenAll(listeners);
+        using var windows = new WindowsSession();
+        if (managed && !File.Exists(Path.Combine(AppContext.BaseDirectory, "..", "Recovery", "baseline.xml")))
+            throw new InvalidOperationException("Policy backup missing.");
+        using var key = managed ? Registry.LocalMachine.CreateSubKey(ChromeStore.Path) : null;
+        var platform = new WindowsEnforcement(child, key == null ? null : new ChromeStore(key));
+        var coordinator = new Coordinator(platform);
+        var listen = FamilyHost.Listen(family, parent, child, "", WindowsSession.WTSGetActiveConsoleSessionId, stop.Token);
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            do
+            {
+                if (listen.IsCompleted) break;
+                try
+                {
+                    var target = WindowsSession.ActiveChild(child);
+                    platform.Session = target;
+                    var state = family.Tick(windows.Active(target));
+                    var policy = ChromePolicy.Build(state.Mode, family.Sites, state.Homework);
+                    platform.Monitor(state.Mode, true, managed);
+                    if (managed) coordinator.Apply(policy, target);
+                    family.Fault = null;
+                }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    if (family.Fault == null) db.WriteAudit(AuditKind.PolicyError, DateTimeOffset.UtcNow);
+                    family.Fault = "세션 또는 정책 적용 오류 • 부모 계정에서 확인하세요.";
+                    family.Tick(false, true);
+                    if (managed)
+                    {
+                        try { platform.Monitor(OperatingMode.Waiting, false, true); platform.CloseChrome(); }
+                        catch (Exception failure) { Console.Error.WriteLine(failure.GetType().Name); }
+                    }
+                }
+            } while (await timer.WaitForNextTickAsync(stop.Token));
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally
+        {
+            stop.Cancel();
+            await listen;
+            family.Tick(false, true);
+        }
     }
 }

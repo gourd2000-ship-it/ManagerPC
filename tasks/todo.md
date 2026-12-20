@@ -4,6 +4,12 @@
 
 **전체 구조 9개 → 공통 기능 14개 → 개별 기능 12개** 순서로 총 35개를 진행한다. [구조 검증 현황](../docs/structure-status.md)과 [공통 기능 현황](../docs/common-progress.md)에 실기 검증과 자동 시험을 구분한다.
 
+## 현재 진행 상황
+
+- [구현과 자동 검증](../docs/common-progress.md) · [시험 패키지 실행 및 복구](../docs/installation.md) · [1번 PC 인수](../docs/acceptance/pc1.md) · [2번 PC 인수](../docs/acceptance/pc2.md)
+- 체크 표시는 해당 자동 검증 범위를 통과한 항목이다. 대상 기기에서 하는 실험과 설치 검증은 직접 측정 전까지 열어 둔다. C01~C08 화면 코드가 들어 있어도 전체 현장 검증을 통과한 것은 아니다.
+- B05·B07~B09 구현을 통합했다. B06과 B10~B14는 Windows 연결 및 격리 시험 후 대상 기기에서 확인할 내용이 남아 있다.
+
 ## 작업 방법
 
 - R은 PRD 요구사항, AT는 인수 기준이다. 선행 ID는 직접 필요한 작업을 뜻한다. 경로는 생성 예정 위치다. Core, Service, Agent, Admin은 각각 `src/ManagerPC.<이름>/`, Tests는 `tests/ManagerPC.Tests/`로 줄여 쓴다.
@@ -113,7 +119,7 @@ dotnet run --project .\src\ManagerPC.Service\ManagerPC.Service.csproj -- --simul
   - 검증 — 동일 ID 동시 전송, 잘못된 암호, 유효하지 않은 옵션, DB 쓰기 실패 시 중복 지급이 없고 인증 실패 횟수가 정확한지 확인한다.
   - 예상 파일 — `Core/Grant.cs`, `Service/Auth/GrantHandler.cs`, `Tests/GrantTests.cs`
 
-- [ ] **B05 · 일정과 일일 잔여량 계산** (M)
+- [x] **B05 · 일정과 일일 잔여량 계산** (M)
   - 선행 B01 · 근거 R01 AT01 AT09
   - 완료 기준 — 한국 시간 기준 요일별 한도·시간대·당일 추가분, 자정 분할, 날짜 재지급 방지와 시계 역행 보류를 구현한다.
   - 검증 — 자정 전후, 한도 0, 시간대 밖, 날짜 왕복, 일반 연장 후 다음 날을 가상 시계로 시험한다.
@@ -127,19 +133,19 @@ dotnet run --project .\src\ManagerPC.Service\ManagerPC.Service.csproj -- --simul
 
 > **B06 이후 점검** — 승인 중복 방지, 일일 한도와 활성 시간 저장을 검증한다.
 
-- [ ] **B07 · 숙제 종료 시각과 상태 우선순위** (M)
+- [x] **B07 · 숙제 종료 시각과 상태 우선순위** (M)
   - 선행 B04 B06 · 근거 R01 R02 AT03
   - 완료 기준 — 수동 중지·오류 → 유효한 숙제 → 일반 사용 → 승인 대기 순으로 판정한다. 승인 시 UTC 종료 시각을 한 번 확정한다.
   - 검증 — 일반 0분에서 숙제 승인·절전·재로그인·연장·단축·취소·만료를 시험한다.
   - 예상 파일 — `Core/SessionDecision.cs`, `Core/HomeworkWindow.cs`, `Tests/DecisionTests.cs`
 
-- [ ] **B08 · 사이트 설정 검증과 교체** (M)
+- [x] **B08 · 사이트 설정 검증과 교체** (M)
   - 선행 B01 B02 · 근거 R04 AT07
   - 완료 기준 — `sites.json` 스키마, 고유 ID, HTTPS 호스트, `allowExport`, 마이크 출처를 검증한다. 정상 설정만 교체하고 사용 중인 사이트 제거를 알린다.
   - 검증 — 중복·전체 허용·차단 대상 충돌·손상 JSON 테스트 후 마지막 정상본과 이전 승인 범위를 확인한다.
   - 예상 파일 — `Core/SiteRule.cs`, `Service/Sites/SiteStore.cs`, `config/sites.schema.json`, `Tests/SiteStoreTests.cs`
 
-- [ ] **B09 · 모드별 Chrome 정책 계산** (M)
+- [x] **B09 · 모드별 Chrome 정책 계산** (M)
   - 선행 B07 B08 · 근거 R03 R04 R05 AT06
   - 완료 기준 — 모드별 `URLBlocklist`, `URLAllowlist`, `RestoreOnStartup=4`, `RestoreOnStartupURLs`, 마이크와 체크박스 기반 `DownloadRestrictions`(0 또는 3)을 계산한다.
   - 검증 — 대기, 일반, 리틀팍스 단독, 캔바 단독과 동시 승인 각각의 체크·미체크를 시험한다. 마지막 내보내기 가능 사이트 제거 시 값 3으로 복원되는지 확인한다.

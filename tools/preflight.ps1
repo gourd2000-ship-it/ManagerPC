@@ -16,6 +16,9 @@ $accounts = @(Get-LocalUser | ForEach-Object {
 })
 $chromePolicyPath = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
 $chromePolicyPresent = Test-Path -LiteralPath $chromePolicyPath
+$chromeManagedHint = (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Google\Chrome\Enrollment') -or
+    ($chromePolicyPresent -and $null -ne (Get-ItemProperty -LiteralPath $chromePolicyPath).CloudManagementEnrollmentToken)
+$identityService = Get-Service -Name AppIDSvc -ErrorAction SilentlyContinue
 $browserPaths = @(
     "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
     "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
@@ -33,6 +36,10 @@ $browsers = @($browserPaths | Where-Object { Test-Path -LiteralPath $_ } |
     Build = $systemInfo.BuildNumber
     DomainJoined = $computerInfo.PartOfDomain
     ChromeMachinePolicyPresent = $chromePolicyPresent
+    ChromeEnrollmentRegistryHint = $chromeManagedHint
+    AppIdService = [string]$identityService.Status
+    Is64BitProcess = [Environment]::Is64BitProcess
+    ManualChecks = @('chrome://management','chrome://policy','Parent Brave or Edge','Child standard user')
     BrowserExecutables = $browsers
     LocalAccounts = $accounts
     Note = 'DirectAdministrator only checks direct local group membership. Browser usage and Chrome management enrollment are not determined.'

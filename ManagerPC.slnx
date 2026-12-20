@@ -6,6 +6,7 @@
     <Project Path="src/ManagerPC.Service/ManagerPC.Service.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/ManagerPC.DesktopTests/ManagerPC.DesktopTests.csproj" />
     <Project Path="tests/ManagerPC.Tests/ManagerPC.Tests.csproj" />
   </Folder>
 </Solution>

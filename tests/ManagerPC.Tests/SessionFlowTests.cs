@@ -1,0 +1,172 @@
+using ManagerPC.Core;
+using ManagerPC.Service;
+using ManagerPC.Service.Storage;
+
+namespace ManagerPC.Tests;
+
+public class SessionFlowTests : IDisposable
+{
+    readonly DirectoryInfo folder = Directory.CreateTempSubdirectory();
+    readonly FakeClock clock = new();
+    readonly Database db;
+    readonly FamilySession session;
+    public SessionFlowTests()
+    {
+        db = new(Path.Combine(folder.FullName, "data.db"));
+        db.Initialize();
+        session = Open();
+        session.Password("test");
+        session.Schedule(Week.Uniform(1, 0, 1440));
+    }
+    FamilySession Open() => new(db, folder.FullName, clock);
+    void Advance(int seconds) => clock.Advance(seconds);
+    [Fact]
+    public void ActiveUsageFlushesAndRestartsWithoutDuplicatingTime()
+    {
+        Advance(30);
+        Assert.Equal(60, session.Tick(true).Remaining);
+        Advance(29);
+        Assert.Equal(31, session.Tick(true).Remaining);
+        Assert.Equal(0, db.GetUsage(clock.Day));
+        Advance(1);
+        session.Tick(true);
+        Assert.Equal(30, db.GetUsage(clock.Day));
+        Advance(3);
+        session.Tick(false);
+        Assert.Equal(33, db.GetUsage(clock.Day));
+        Advance(120);
+        var restarted = Open();
+        Assert.Equal(27, restarted.Tick(true).Remaining);
+        Advance(27);
+        Assert.Equal(OperatingMode.Waiting, restarted.Tick(true).Mode);
+    }
+
+    [Fact]
+    public void MidnightDoesNotDuplicateCreditAndClockHoldPersists()
+    {
+        session.Tick(true);
+        session.Grant(new(Guid.NewGuid(), GrantKind.General, 1, [], false), "test");
+        var yesterday = clock.Day;
+        Advance(45);
+        Assert.Equal(45, session.Tick(true).Remaining);
+        Assert.Equal(30, db.GetUsage(yesterday));
+        clock.Utc = clock.Utc.AddSeconds(-20);
+        Assert.True(session.Tick(true).ClockHold);
+        var restarted = Open();
+        Assert.True(restarted.Tick(true).ClockHold);
+        clock.Utc = clock.Utc.AddSeconds(20);
+        restarted.ConfirmClock();
+        Assert.Equal(45, restarted.Tick(true).Remaining);
+    }
+    [Fact]
+    public void WeekAndWindowLimitActivityAndRejectInvalidSettings()
+    {
+        var week = Week.Uniform(10, 480, 1200);
+        week[1] = new(10, 0, 1440);
+        session.Schedule(week);
+        Assert.Equal(30, session.Tick(true).UntilEnd);
+        Advance(35);
+        Assert.Equal(OperatingMode.Waiting, session.Tick(true).Mode);
+        Assert.Equal(600, session.Tick(true).Remaining);
+        Assert.Throws<ArgumentException>(() => session.Schedule([]));
+        Assert.Throws<ArgumentException>(() => session.Schedule(Week.Uniform(-1, 300, 0)));
+        Assert.Throws<ArgumentException>(() => session.Schedule(Week.Uniform(30, 300, 300)));
+    }
+
+    [Fact]
+    public void HomeworkExpiryAndManualStopOverrideGeneral()
+    {
+        session.Tick(true);
+        session.Import(Sites);
+        Advance(5);
+        Assert.Equal(GrantResult.Granted, session.Grant(new(Guid.NewGuid(), GrantKind.Homework, 1, ["art"], true), "test"));
+        Assert.Equal(OperatingMode.Homework, session.Tick(false).Mode);
+        Advance(70);
+        Assert.Equal(OperatingMode.General, session.Tick(true).Mode);
+        session.Grant(new(Guid.NewGuid(), GrantKind.Homework, 1, ["art"], true), "test");
+        session.Stop(true);
+        Assert.Equal(OperatingMode.Waiting, Open().Tick(true).Mode);
+        Assert.Equal(GrantResult.Invalid, session.Grant(new(Guid.NewGuid(), GrantKind.General, 1, [], false), "test"));
+        session.Stop(false);
+        Assert.Null(session.Tick(true).Homework);
+    }
+    public const string Sites = """
+    {"schemaVersion":1,"sites":[{"id":"art","name":"Art","startUrl":"https://art.example/","enabled":true,"allowExport":true,"allowedUrls":["https://art.example/"],"microphoneOrigins":[]}]}
+    """;
+    [Fact]
+    public void BadFileDoesNotReplaceApprovedRulesAndToggleRevokesPermanently()
+    {
+        session.Import(Sites);
+        session.Grant(new(Guid.NewGuid(), GrantKind.Homework, 10, ["art"], true), "test");
+        Assert.Throws<InvalidDataException>(() => session.Import("bad"));
+        Assert.True(Open().Tick(true).Homework!.Export);
+        session.Toggle("art", false);
+        session.Toggle("art", true);
+        Assert.Null(Open().Tick(true).Homework);
+    }
+    [Fact]
+    public void SuspendAndResumeDoNotSpendTheSleepInterval()
+    {
+        Advance(30);
+        long ticks = 1;
+        var local = new FamilySession(db, folder.FullName, clock) { AwakeTicks = () => ticks };
+        local.Tick(true);
+        Advance(1800); ticks += TimeSpan.FromSeconds(4).Ticks;
+        var state = local.Tick(true);
+        Assert.Equal(56, state.Remaining);
+        Assert.False(state.ClockHold);
+    }
+    [Fact]
+    public void ClockRollbackHoldPersistsAcrossTinyBackwardsJumps()
+    {
+        session.Tick(true);
+        clock.Utc = clock.Utc.AddSeconds(-1);
+        Assert.True(session.Tick(true).ClockHold);
+        Assert.True(Open().Tick(true).ClockHold);
+    }
+    [Fact]
+    public void SiteUpdateWhileActiveCannotExpandGrant()
+    {
+        session.Import(Sites);
+        session.Grant(new(Guid.NewGuid(), GrantKind.Homework, 5, ["art"], true), "test");
+        session.Import(Sites.Replace("art.example", "modified.example"));
+        Assert.Null(session.Tick(true).Homework);
+    }
+    [Fact]
+    public void ThirdSiteWithoutOptionalPermissionsDefaultsToDeny()
+    {
+        session.Import(Sites.Replace("\"allowExport\":true,", "").Replace(",\"microphoneOrigins\":[]", ""));
+        Assert.False(Assert.Single(session.Sites).AllowExport);
+        Assert.Empty(Assert.Single(session.Sites).MicrophoneOrigins);
+    }
+    [Fact]
+    public void ParentEditFileKeepsKoreanNamesReadable()
+    {
+        session.Import(Sites.Replace("Art", "새 학습 사이트"));
+        Assert.Contains("새 학습 사이트", session.SiteJson());
+    }
+
+    [Fact]
+    public void SuspendedMidnightCannotBillBothDaysForTheSameSecond()
+    {
+        long awake = 1;
+        var view = new FamilySession(db, folder.FullName, clock) { AwakeTicks = () => awake };
+        var before = clock.Day;
+        view.Tick(true);
+        Advance(60); awake += TimeSpan.TicksPerSecond;
+        view.Tick(false, true);
+        Assert.Equal(1, db.GetUsage(before) + db.GetUsage(clock.Day));
+    }
+
+    public void Dispose() => folder.Delete(true);
+
+    class FakeClock : TimeProvider
+    {
+        public DateTimeOffset Utc = new(2026, 12, 21, 14, 59, 30, TimeSpan.Zero);
+        public DateOnly Day => DailyBudget.KoreaDate(Utc);
+        long elapsed;
+        public override DateTimeOffset GetUtcNow() => Utc;
+        public override long GetTimestamp() => elapsed;
+        public void Advance(int seconds) { Utc = Utc.AddSeconds(seconds); elapsed += seconds * TimestampFrequency; }
+    }
+}

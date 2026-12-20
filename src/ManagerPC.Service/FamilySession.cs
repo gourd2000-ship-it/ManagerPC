@@ -1,0 +1,208 @@
+using System.Text.Json;
+using ManagerPC.Core;
+using ManagerPC.Service.Auth;
+using ManagerPC.Service.Sites;
+using ManagerPC.Service.Storage;
+
+namespace ManagerPC.Service;
+
+// One serialized clock and approval owner per device. Signal transitions settle the old interval first.
+public sealed class FamilySession
+{
+    private readonly object gate = new();
+    private readonly Database db;
+    private readonly TimeProvider clock;
+    private readonly string child;
+    private readonly SiteStore file;
+    private readonly GrantHandler grants;
+    internal GrantHandler Handler => grants;
+    private DayPlan[] week;
+    private SiteConfiguration rules;
+    private bool stopped, hold, active, initialized;
+    private long lastStamp, pendingTicks, lastAwake;
+    public Func<long>? AwakeTicks { get; init; }
+    private DateTimeOffset lastUtc, checkpoint;
+    private FamilyStatus? previous;
+    private static readonly JsonSerializerOptions Web = JsonSerializerOptions.Web;
+    public bool Enforcing { get; init; }
+    public string? Fault { get; set; }
+    public SiteRule[] Sites { get { lock (gate) return rules.Sites.ToArray(); } }
+    public FamilySession(Database db, string folder, TimeProvider clock, string child = "시험 계정")
+    {
+        this.db = db; this.clock = clock; this.child = child;
+        file = new(Path.Combine(folder, "sites.json"));
+        var saved = Ledger.Write(db, l =>
+        {
+            string? Read(string key) => (string?)l.Scalar("SELECT value FROM settings WHERE key=$p0", key);
+            return (Week: Read("week"), Stop: Read("stop"), Hold: Read("hold"), When: Read("clock"), Rules: Read("rules"), Fraction: Read("fraction"));
+        });
+        stopped = saved.Stop == "1"; hold = saved.Hold == "1";
+        week = saved.Week == null ? Week.Uniform(0, 0, 1440) : JsonSerializer.Deserialize<DayPlan[]>(saved.Week)!;
+        Week.Validate(week);
+        lastUtc = saved.When == null ? clock.GetUtcNow() : DateTimeOffset.Parse(saved.When, System.Globalization.CultureInfo.InvariantCulture);
+        checkpoint = lastUtc;
+        if (saved.Fraction != null) pendingTicks = long.Parse(saved.Fraction);
+        rules = saved.Rules != null ? SiteStore.Parse(saved.Rules) :
+            File.Exists(Path.Combine(folder, "sites.json")) ? file.Read() : new(1, []);
+        if (saved.Rules == null) SaveRules(rules);
+        grants = new(db, () => rules.Sites, clock);
+    }
+    private static void Put(Ledger l, string key, string value) =>
+        l.Execute("INSERT OR REPLACE INTO settings(key,value) VALUES($p0,$p1)", key, value);
+    private void Set(string key, string value) => Ledger.Write(db, l => { Put(l, key, value); return true; });
+
+    public void Password(string secret)
+    {
+        lock (gate) { Tick(active, true); grants.SetPassword(secret); Tick(active); }
+    }
+    public List<AuditEntry> Audit() => grants.Audit();
+    public GrantResult Grant(GrantRequest request, string password)
+    {
+        lock (gate)
+        {
+            Tick(active, true);
+            if (stopped || hold || Fault != null) return GrantResult.Invalid;
+            var result = grants.Submit(request, password);
+            Tick(active);
+            return result;
+        }
+    }
+    public void Stop(bool value)
+    {
+        lock (gate)
+        {
+            Tick(active, true);
+            Ledger.Write(db, l =>
+            {
+                Put(l, "stop", value ? "1" : "0");
+                if (value) l.Execute("DELETE FROM extra_time; DELETE FROM settings WHERE key='homework'");
+                return l.Record(value ? AuditKind.ManualStop : AuditKind.Resumed, clock.GetUtcNow());
+            });
+            stopped = value;
+            Tick(active);
+        }
+    }
+    public void ConfirmClock()
+    {
+        lock (gate)
+        {
+            lastUtc = clock.GetUtcNow(); lastStamp = clock.GetTimestamp();
+            Ledger.Write(db, l =>
+            {
+                Put(l, "hold", "0"); Put(l, "clock", lastUtc.ToString("O"));
+                l.Execute("DELETE FROM settings WHERE key='homework'");
+                return l.Record(AuditKind.ClockConfirmed, lastUtc);
+            });
+            hold = false; previous = null; Tick(active, true);
+        }
+    }
+    public void Schedule(DayPlan[] days)
+    {
+        Week.Validate(days);
+        lock (gate) { Tick(active, true); Set("week", JsonSerializer.Serialize(days)); week = days.ToArray(); Tick(active); }
+    }
+
+    private void SaveRules(SiteConfiguration proposed)
+    {
+        var json = JsonSerializer.Serialize(proposed, Web);
+        file.Replace(json);
+        Set("rules", json);
+        rules = proposed;
+    }
+    public string SiteJson() { lock (gate) return JsonSerializer.Serialize(rules, new JsonSerializerOptions(Web) { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All) }); }
+    public void Import(string json)
+    {
+        var next = SiteStore.Parse(json);
+        lock (gate) { Tick(active, true); SaveRules(next); Tick(active); }
+    }
+    public void Toggle(string id, bool enabled)
+    {
+        lock (gate)
+        {
+            if (!rules.Sites.Any(s => s.Id == id)) throw new ArgumentException();
+            var updated = rules with { Sites = rules.Sites.Select(s => s.Id == id ? s with { Enabled = enabled } : s).ToList() };
+            Import(JsonSerializer.Serialize(updated, Web));
+        }
+    }
+    public FamilyStatus Snapshot() { lock (gate) return Tick(active); }
+    public FamilyStatus Tick(bool isActive, bool flush = false)
+    {
+        lock (gate)
+        {
+            var now = clock.GetUtcNow();
+            var stamp = clock.GetTimestamp();
+            var elapsed = initialized ? clock.GetElapsedTime(lastStamp, stamp) : TimeSpan.Zero;
+            var awake = AwakeTicks?.Invoke() ?? 0;
+            var delta = now - lastUtc;
+            var date = DailyBudget.KoreaDate(now);
+            var oldDate = DailyBudget.KoreaDate(lastUtc);
+            bool rollover = date != oldDate;
+            if (!hold && (delta < TimeSpan.Zero || date < oldDate ||
+                (initialized && Math.Abs((delta - elapsed).TotalSeconds) > 120) ||
+                (!initialized && delta.TotalDays > 2)))
+            {
+                hold = true; Set("hold", "1");
+            }
+            if (AwakeTicks != null && initialized) elapsed = TimeSpan.FromTicks(Math.Clamp(awake - lastAwake, 0, Math.Max(0, elapsed.Ticks)));
+            var charge = initialized && active && previous?.Mode == OperatingMode.General && !hold;
+            // A sleep interval may span midnight. Split the awake interval only once.
+            var beforeBoundary = rollover ? TimeSpan.FromDays(1) - lastUtc.ToOffset(TimeSpan.FromHours(9)).TimeOfDay : elapsed;
+            var beforeTicks = Math.Min(elapsed.Ticks, beforeBoundary.Ticks);
+            if (charge)
+            {
+                var allowed = TimeSpan.FromSeconds(previous!.UntilEnd);
+                pendingTicks += Math.Max(0, Math.Min(beforeTicks, allowed.Ticks));
+            }
+            if (rollover)
+            {
+                Persist(oldDate, now, true);
+                if (charge && date.DayNumber == oldDate.DayNumber + 1)
+                {
+                    var current = week[(int)date.DayOfWeek];
+                    var sinceMidnight = now.ToOffset(TimeSpan.FromHours(9)).TimeOfDay;
+                    if (current.Contains(0))
+                    {
+                        var left = DailyBudget.RemainingSeconds(current.Minutes * 60, grants.Status().ExtraSeconds, db.GetUsage(date));
+                        pendingTicks = Math.Min(Math.Min(sinceMidnight.Ticks, Math.Max(0, elapsed.Ticks - beforeTicks)),
+                            TimeSpan.FromSeconds(Math.Min(left, current.SecondsLeft(0))).Ticks);
+                    }
+                }
+            }
+            var g = grants.Status();
+            var today = week[(int)date.DayOfWeek];
+            var used = db.GetUsage(date) + pendingTicks / TimeSpan.TicksPerSecond;
+            var remaining = DailyBudget.RemainingSeconds(today.Minutes * 60, g.ExtraSeconds, used);
+            int window = today.SecondsLeft((int)now.ToOffset(TimeSpan.FromHours(9)).TimeOfDay.TotalSeconds);
+            var mode = SessionDecision.Evaluate(stopped, hold || !g.Configured || Fault != null, g.Homework?.Deadline, remaining, window > 0, now);
+            long end = mode switch
+            {
+                OperatingMode.Homework => (long)Math.Ceiling((g.Homework!.Deadline - now).TotalSeconds),
+                OperatingMode.General => Math.Min(remaining, window),
+                _ => 0
+            };
+            if (!initialized || flush || active != isActive || mode != previous?.Mode || hold != previous?.ClockHold ||
+                pendingTicks >= 30 * TimeSpan.TicksPerSecond || now - checkpoint >= TimeSpan.FromSeconds(30))
+                Persist(date, now, false);
+            active = isActive; lastAwake = awake; lastStamp = stamp; lastUtc = now; initialized = true;
+            return previous = new(mode, remaining, end, g.Homework, stopped, hold, g.Configured, g.RetryAt,
+                rules.Sites.Select(s => new SiteChoice(s.Id, s.Name, s.Enabled, s.AllowExport)).ToArray(),
+                week.ToArray(), child, Enforcing, Fault, g.ExtraSeconds);
+        }
+    }
+    private void Persist(DateOnly date, DateTimeOffset now, bool endOfDay)
+    {
+        long seconds = pendingTicks / TimeSpan.TicksPerSecond;
+        long fraction = endOfDay ? 0 : pendingTicks % TimeSpan.TicksPerSecond;
+        Ledger.Write(db, l =>
+        {
+            if (seconds > 0) l.Execute("""
+                INSERT INTO daily_usage(date,used_seconds) VALUES($p0,$p1)
+                ON CONFLICT(date) DO UPDATE SET used_seconds=used_seconds+excluded.used_seconds
+                """, date.ToString("O"), seconds);
+            Put(l, "clock", now.ToString("O"));
+            Put(l, "fraction", fraction.ToString());
+            return true;
+        });
+        pendingTicks = fraction; checkpoint = now;
+    }
+}

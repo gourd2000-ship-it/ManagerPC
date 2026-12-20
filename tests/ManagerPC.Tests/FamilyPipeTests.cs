@@ -1,0 +1,58 @@
+using ManagerPC.Core;
+using ManagerPC.Service;
+using ManagerPC.Service.Ipc;
+using ManagerPC.Service.Storage;
+using System.Runtime.Versioning;
+using System.Security.Principal;
+
+namespace ManagerPC.Tests;
+
+public class FamilyPipeTests
+{
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public async Task RealPipeSupportsParentConfigurationAndChildHomeworkOnly()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        using var me = WindowsIdentity.GetCurrent();
+        var owner = me.User!;
+        var db = new Database(Path.Combine(folder.FullName, "data.db"));
+        db.Initialize();
+        var family = new FamilySession(db, folder.FullName, TimeProvider.System);
+        var channel = Guid.NewGuid().ToString();
+        var run = FamilyHost.Listen(family, owner, owner, channel, () => (uint)System.Diagnostics.Process.GetCurrentProcess().SessionId, stop.Token);
+        try
+        {
+            var parent = new FamilyClient(true, channel, owner);
+            var child = new FamilyClient(false, channel, owner);
+            await parent.Command(new { action = "password", password = "test" });
+            await parent.Command(new { action = "schedule", days = Week.Uniform(15, 0, 1440) });
+            Assert.Equal(900, (await child.Status()).Remaining);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "stop", enabled = true }));
+            await parent.Command(new { action = "import", json = SessionFlowTests.Sites });
+            var req = new GrantRequest(Guid.NewGuid(), GrantKind.Homework, 10, ["art"], true);
+            await child.Command(new { action = "grant", password = "test", request = req });
+            Assert.True((await child.Status()).Homework!.Export);
+            await parent.Command(new { action = "toggle", site = "art", enabled = false });
+            Assert.Null((await child.Status()).Homework);
+            await parent.Command(new { action = "stop", enabled = true });
+            Assert.True((await child.Status()).Stopped);
+            Assert.Contains("art", await parent.SiteFile());
+        }
+        finally { stop.Cancel(); await run; folder.Delete(true); }
+    }
+    [Fact]
+    public void AnnouncementsDoNotRepeatAndRearmAfterExtension()
+    {
+        var warnings = new Warnings();
+        Assert.Null(warnings.Update(80));
+        Assert.Equal(60, warnings.Update(59));
+        Assert.Null(warnings.Update(58));
+        Assert.Equal(9, warnings.Update(9));
+        Assert.Null(warnings.Update(9));
+        Assert.Null(warnings.Update(301));
+        Assert.Equal(300, warnings.Update(300));
+        Assert.Null(warnings.Update(0));
+    }
+}

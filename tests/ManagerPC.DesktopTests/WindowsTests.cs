@@ -1,0 +1,122 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using System.IO;
+using System.Security.Principal;
+using ManagerPC.Core;
+using ManagerPC.Service;
+using ManagerPC.Service.Ipc;
+using ManagerPC.Service.Storage;
+using Xunit;
+
+namespace ManagerPC.DesktopTests;
+
+public class WindowsTests
+{
+    [Fact]
+    public async Task SetupThroughHomeworkAndRevokeUsingRealViews()
+    {
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            dispatcher.InvokeAsync(async () =>
+            {
+                try { await Exercise(); completed.SetResult(); }
+                catch (Exception e) { completed.SetException(e); }
+                finally { dispatcher.InvokeShutdown(); }
+            });
+            Dispatcher.Run();
+        })
+        { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA); thread.Start();
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+    static void Capture(Window view, string name)
+    {
+        var content = (FrameworkElement)view.Content;
+        var size = new Size(view.Width - 16, view.Height - 40);
+        content.Measure(size); content.Arrange(new Rect(size)); content.UpdateLayout();
+        var image = new System.Windows.Media.Imaging.RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        var visual = new System.Windows.Media.DrawingVisual();
+        using (var context = visual.RenderOpen())
+        {
+            context.DrawRectangle(view.Background, null, new Rect(size));
+            context.DrawRectangle(new System.Windows.Media.VisualBrush(content) { ViewboxUnits = System.Windows.Media.BrushMappingMode.Absolute, Viewbox = new Rect(size) }, null, new Rect(size));
+        }
+        image.Render(visual);
+        var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+        using var stream = File.Create(Path.Combine(AppContext.BaseDirectory, name + ".png"));
+        png.Save(stream);
+        Assert.True(stream.Length > 2000);
+    }
+
+    static async Task Exercise()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        using var me = WindowsIdentity.GetCurrent();
+        var db = new Database(Path.Combine(folder.FullName, "view.db"));
+        db.Initialize();
+        var family = new FamilySession(db, folder.FullName, TimeProvider.System);
+        family.Import(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sites.json")));
+        var suffix = Guid.NewGuid().ToString();
+        var run = FamilyHost.Listen(family, me.User!, me.User!, suffix, () => (uint)System.Diagnostics.Process.GetCurrentProcess().SessionId, stop.Token);
+        try
+        {
+            var admin = new Admin.MainWindow(new FamilyClient(true, suffix, me.User!));
+            var agent = new Agent.MainWindow(new FamilyClient(false, suffix, me.User!));
+            await admin.RefreshAsync();
+            ((PasswordBox)admin.FindName("Secret")).Password = "test-only";
+            ((PasswordBox)admin.FindName("Repeat")).Password = "test-only";
+            await admin.SavePasswordAsync();
+            Assert.True(family.Snapshot().Configured);
+            await agent.RefreshAsync();
+            ((ComboBox)agent.FindName("Minutes")).Text = "10";
+            ((PasswordBox)agent.FindName("Secret")).Password = "test-only";
+            await agent.SubmitAsync();
+            Assert.Equal(600, family.Snapshot().ExtraSeconds);
+            family.Toggle("canva", true);
+            family.Toggle("fox", true);
+            await admin.RefreshAsync();
+            Capture(admin, "parent");
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            Capture(admin, "parent");
+            var plans = (DataGrid)admin.FindName("Plans");
+            Assert.All(plans.Columns, c => Assert.True(c.ActualWidth >= 100));
+            Assert.Equal(7, plans.Items.Count);
+            await agent.RefreshAsync();
+            ((ComboBox)agent.FindName("Kind")).SelectedIndex = 1;
+            var choices = ((Panel)agent.FindName("Choices")).Children.OfType<CheckBox>().ToArray();
+            Assert.Equal(2, choices.Length);
+            choices[0].IsChecked = true;
+            Assert.Equal(Visibility.Collapsed, ((CheckBox)agent.FindName("Export")).Visibility);
+            choices[1].IsChecked = true;
+            Assert.Empty(((TextBlock)agent.FindName("Message")).Text);
+            var export = (CheckBox)agent.FindName("Export");
+            Assert.Equal(Visibility.Visible, export.Visibility);
+            Assert.False(export.IsChecked);
+            export.IsChecked = true;
+            Capture(agent, "approval");
+            ((PasswordBox)agent.FindName("Secret")).Password = "test-only";
+            await agent.SubmitAsync();
+            Assert.True(family.Snapshot().Homework!.Export);
+            Assert.Equal(600, family.Snapshot().Remaining);
+            var history = await new FamilyClient(true, suffix, me.User!).Audit();
+            Assert.Contains(history, x => x.Export && x.SiteIds.Contains("canva"));
+            Capture(agent, "homework");
+            family.Stop(true);
+            await agent.RefreshAsync();
+            Assert.Contains("중지", ((TextBlock)agent.FindName("Mode")).Text);
+            foreach (var window in new Window[] { agent, admin })
+            {
+                window.Measure(new Size(window.Width, window.Height));
+                window.Arrange(new Rect(0, 0, window.Width, window.Height));
+                window.UpdateLayout();
+                window.Close();
+            }
+        }
+        finally { stop.Cancel(); await run; folder.Delete(true); }
+    }
+}

@@ -18,4 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ManagerPC.Core\ManagerPC.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="../../config/sites.json" Link="sites.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

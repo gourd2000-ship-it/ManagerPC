@@ -1,0 +1,111 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
+
+namespace ManagerPC.Service.Windows;
+
+[SupportedOSPlatform("windows")]
+public sealed class WindowsSession : IDisposable
+{
+    public sealed record Entry(int Id, int Session, string Name, SecurityIdentifier? Owner);
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessInfo
+    {
+        public int Session, Id;
+        public nint Name, Sid;
+        public uint Threads, Handles, Page, PeakPage, Working, PeakWorking;
+        public long UserTime, KernelTime;
+    }
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    static extern bool WTSEnumerateProcessesExW(nint server, ref int level, int session, out nint buffer, out int count);
+    [DllImport("wtsapi32.dll")] static extern bool WTSFreeMemoryExW(int type, nint buffer, int count);
+    [DllImport("wtsapi32.dll")] static extern bool WTSQuerySessionInformationW(nint server, int id, int info, out nint data, out int size);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(nint data);
+    [DllImport("wtsapi32.dll", SetLastError = true)] internal static extern bool WTSQueryUserToken(int id, out SafeAccessTokenHandle token);
+    [DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("kernel32.dll")] static extern bool QueryUnbiasedInterruptTime(out long time);
+
+    public static long AwakeTicks() => QueryUnbiasedInterruptTime(out var t) ? t : throw new Win32Exception();
+    public static List<Entry> Processes()
+    {
+        int level = 1;
+        if (!WTSEnumerateProcessesExW(0, ref level, -2, out var buffer, out int count)) throw new Win32Exception();
+        try
+        {
+            var records = new List<Entry>();
+            int size = Marshal.SizeOf<ProcessInfo>();
+            for (int i = 0; i < count; i++)
+            {
+                var p = Marshal.PtrToStructure<ProcessInfo>(buffer + size * i);
+                if (p.Id <= 0 || p.Name == 0) continue;
+                records.Add(new(p.Id, p.Session, Marshal.PtrToStringUni(p.Name)!, p.Sid == 0 ? null : new SecurityIdentifier(p.Sid)));
+            }
+            return records;
+        }
+        finally { WTSFreeMemoryExW(1, buffer, count); }
+    }
+    public static bool Unlocked(int id)
+    {
+        if (!WTSQuerySessionInformationW(0, id, 25, out var data, out var size)) return false;
+        try
+        {
+            // WTSINFOEXW Level 1 union is aligned to 8 bytes on the supported x64 target.
+            return size >= 20 && Marshal.ReadInt32(data) == 1 && Marshal.ReadInt32(data, 8) == id &&
+                Marshal.ReadInt32(data, 12) == 0 && Marshal.ReadInt32(data, 16) == 1;
+        }
+        finally { WTSFreeMemory(data); }
+    }
+    public static int? ActiveChild(SecurityIdentifier sid)
+    {
+        int id = unchecked((int)WTSGetActiveConsoleSessionId());
+        if (id <= 0 || !WTSQueryUserToken(id, out var token)) return null;
+        using (token) using (var user = new WindowsIdentity(token.DangerousGetHandle()))
+        {
+            if (user.User != sid) return null;
+            if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator))
+                throw new UnauthorizedAccessException("Child account must be standard.");
+            return id;
+        }
+    }
+    // The display signal is aggregate. A closed lid must not override an active external screen.
+    public static bool Charge(bool child, bool unlocked, bool displayOn, bool lidClosed) =>
+        child && unlocked && displayOn;
+
+    static readonly Guid Display = new("6FE69556-704A-47A0-8F24-C28D936FDA47");
+    static readonly Guid Lid = new("BA3E0F4D-B817-4094-A2D1-D56379E6A0F3");
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    delegate uint Notify(nint context, uint type, nint setting);
+    [StructLayout(LayoutKind.Sequential)] struct Subscription { public nint Callback, Context; }
+    [DllImport("Powrprof.dll")] static extern uint PowerSettingRegisterNotification(in Guid setting, uint flags, ref Subscription subscription, out nint registration);
+    [DllImport("Powrprof.dll")] static extern uint PowerSettingUnregisterNotification(nint registration);
+    readonly Notify callback;
+    readonly nint display, lid;
+    volatile bool screenOn = true, lidClosed;
+    public bool Active(int? child) => Charge(child != null, child.HasValue && Unlocked(child.Value), screenOn, lidClosed);
+    public WindowsSession()
+    {
+        callback = (_, kind, pointer) =>
+        {
+            if (kind == 0x8013 && pointer != 0 && Marshal.ReadInt32(pointer, 16) >= 4)
+            {
+                var setting = Marshal.PtrToStructure<Guid>(pointer);
+                int value = Marshal.ReadInt32(pointer, 20);
+                if (setting == Display) screenOn = value != 0;
+                if (setting == Lid) lidClosed = value == 0;
+            }
+            return 0;
+        };
+        var subscription = new Subscription { Callback = Marshal.GetFunctionPointerForDelegate(callback) };
+        var result = PowerSettingRegisterNotification(Display, 2, ref subscription, out display);
+        if (result != 0) throw new Win32Exception((int)result);
+        PowerSettingRegisterNotification(Lid, 2, ref subscription, out lid);
+    }
+    public void Dispose()
+    {
+        if (display != 0) PowerSettingUnregisterNotification(display);
+        if (lid != 0) PowerSettingUnregisterNotification(lid);
+        GC.KeepAlive(callback);
+    }
+}

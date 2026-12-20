@@ -5,7 +5,7 @@ namespace ManagerPC.Service.Storage;
 public enum AuditKind
 {
     ApprovalGranted, ApprovalCancelled, AuthenticationFailed, PolicyError,
-    AuthenticationThrottled, ApprovalRejected, PasswordChanged
+    AuthenticationThrottled, ApprovalRejected, PasswordChanged, ManualStop, Resumed, ClockConfirmed
 }
 
 // The service owns the data directory. Callers never send a database path over IPC.

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "sites": [
+    {
+      "id": "fox", "revision": 1, "name": "리틀팍스",
+      "startUrl": "https://www.littlefox.co.kr/", "enabled": false,
+      "allowedUrls": ["https://www.littlefox.co.kr/"],
+      "microphoneOrigins": [], "allowExport": false
+    },
+    {
+      "id": "canva", "revision": 1, "name": "캔바",
+      "startUrl": "https://www.canva.com/", "enabled": false,
+      "allowedUrls": ["https://www.canva.com/"],
+      "microphoneOrigins": [], "allowExport": true
+    }
+  ]
+}
