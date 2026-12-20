@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ManagerPC.Admin/ManagerPC.Admin.csproj" />
+    <Project Path="src/ManagerPC.Agent/ManagerPC.Agent.csproj" />
+    <Project Path="src/ManagerPC.Core/ManagerPC.Core.csproj" />
+    <Project Path="src/ManagerPC.Service/ManagerPC.Service.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ManagerPC.Tests/ManagerPC.Tests.csproj" />
+  </Folder>
+</Solution>
