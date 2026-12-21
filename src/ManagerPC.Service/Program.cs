@@ -1,8 +1,21 @@
 using ManagerPC.Core;
 using ManagerPC.Service;
 using ManagerPC.Service.Ipc;
+using ManagerPC.Service.Windows;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using System.Security.Principal;
+
+if (OperatingSystem.IsWindows() && args is ["--restore-child-chrome", var childId, var accountId])
+{
+    using var identity = WindowsIdentity.GetCurrent();
+    if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return;
+    var child = new SecurityIdentifier(childId);
+    var owner = new SecurityIdentifier(accountId);
+    var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+        child == owner ? "ManagerPC.Approval." + child.Value : "ManagerPC.Parent." + owner.Value);
+    new ChildChrome(child, folder, new WindowsEnforcement(child)).Reconcile(null, false, recovery: true);
+    return;
+}
 
 if (args is ["--policy-json", var file, var ids, "true" or "false"])
 {

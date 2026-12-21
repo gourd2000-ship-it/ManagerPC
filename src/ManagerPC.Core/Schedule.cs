@@ -19,8 +19,9 @@ public static class Week
             throw new ArgumentException("Invalid weekly plan.");
     }
 }
-public sealed record SiteChoice(string Id, string Name, bool Enabled, bool AllowExport);
+public sealed record SiteChoice(string Id, string Name, bool Enabled, bool AllowExport, string Microphone = "—");
 public sealed record FamilyStatus(OperatingMode Mode, long Remaining, long UntilEnd, HomeworkGrant? Homework,
     bool Stopped, bool ClockHold, bool Configured, DateTimeOffset? RetryAt, SiteChoice[] Sites, DayPlan[] Week,
     string Child, bool Enforcing, string? Fault, long ExtraSeconds,
-    bool TimeLimitOnly = false, bool CanChangeTimeLimit = false);
+    bool TimeLimitOnly = false, bool CanChangeTimeLimit = false,
+    bool HomeworkLimit = false, bool CanChangeHomeworkLimit = false);

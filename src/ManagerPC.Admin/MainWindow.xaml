@@ -28,13 +28,21 @@
  <DataGridTextColumn Width="*" Header="종료" Binding="{Binding End}"/>
  </DataGrid.Columns></DataGrid></DockPanel></TabItem>
  <TabItem Header="학습 사이트"><DockPanel>
+ <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8" x:Name="HomeworkControls" Visibility="Collapsed">
+ <Button DockPanel.Dock="Right" x:Name="HomeworkLimit" Click="ChangeHomeworkLimit"/>
+ <StackPanel VerticalAlignment="Center">
+ <TextBlock FontWeight="SemiBold" x:Name="HomeworkState"/>
+ <TextBlock Text="숙제 중에는 승인한 사이트만 Chrome에서 열고 다른 일반 앱을 닫습니다." TextWrapping="Wrap"/>
+ </StackPanel>
+ </DockPanel>
  <TextBlock DockPanel.Dock="Top" Text="사이트를 선택하여 사용 및 내보내기 가능 여부를 변경하세요. 설정을 변경하면 해당 사이트가 진행 중인 숙제에서 제외됩니다. 사이트 추가는 파일을 편집한 뒤 다시 불러오세요." TextWrapping="Wrap"/>
  <WrapPanel DockPanel.Dock="Top" Margin="0,10"><Button Content="sites.json 열기" Click="OpenSites"/><Button Content="검증 후 다시 불러오기" Click="Import"/><Button Content="선택 사이트 켜기 / 끄기" Click="Toggle"/><Button Content="내보내기 가능 변경" Click="ToggleExport"/></WrapPanel>
- <DataGrid x:Name="Sites" MinColumnWidth="126" IsReadOnly="True" SelectionMode="Single"><DataGrid.Columns>
+ <DataGrid x:Name="Sites" MinColumnWidth="105" IsReadOnly="True" SelectionMode="Single"><DataGrid.Columns>
  <DataGridTextColumn Width="*" Header="이름" Binding="{Binding Name}"/>
  <DataGridTextColumn Width="*" Header="ID" Binding="{Binding Id}"/>
  <DataGridCheckBoxColumn Width="*" Header="사용" Binding="{Binding Enabled}"/>
  <DataGridCheckBoxColumn Width="*" Header="내보내기 가능" Binding="{Binding AllowExport}"/>
+ <DataGridTextColumn Width="*" Header="마이크" Binding="{Binding Microphone}"/>
  </DataGrid.Columns></DataGrid></DockPanel></TabItem>
  <TabItem Header="승인 내역"><DockPanel>
  <Button DockPanel.Dock="Top" Click="LoadAudit" Content="최근 100건 조회" HorizontalAlignment="Left"/>

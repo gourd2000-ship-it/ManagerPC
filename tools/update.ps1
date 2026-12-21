@@ -33,6 +33,17 @@ $service = Get-CimInstance Win32_Service -Filter "Name='ManagerPC'"
 if (!$service.PathName.StartsWith('"'+$Product+'\Service\ManagerPC.Service.exe" ') -or $service.State -ne 'Running') {
     throw '기존 ManagerPC 서비스가 실행 중인지 확인하세요.'
 }
+$migration = "$Recovery\child-chrome.migrated"
+$legacy = $null
+if ($service.PathName.Contains(' --managed-service ') -and !(Test-Path -LiteralPath $migration)) {
+    $legacy = Import-Clixml -LiteralPath $BackupFile
+    if ($legacy.Child -ne $accounts.Child -or $legacy.Computer -ne $env:COMPUTERNAME) { throw 'Backup mismatch.' }
+}
+if (!(Test-Path -LiteralPath "$source\tools\reset-policy.ps1") -or
+    (Get-Item -LiteralPath "$Product\tools").Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+    throw 'Check recovery tools.'
+}
+$parts += 'tools'
 # Stage on the installation volume. Keep account settings, recovery data and the service command intact.
 $stage = Join-Path $Product ('Update-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path "$stage\new","$stage\previous" | Out-Null
@@ -45,10 +56,14 @@ try {
         [IO.Directory]::Move("$Product\$part","$stage\previous\$part")
         [IO.Directory]::Move("$stage\new\$part","$Product\$part")
     }
+    if ($legacy.Chrome) {
+        foreach ($entry in $legacy.Chrome) { Restore-Values $entry }
+    }
     Start-Service ManagerPC
     Start-Sleep -Seconds 3
     $state = & "$Product\Service\ManagerPC.Service.exe" --approval parent-status | ConvertFrom-Json
-    if ($LASTEXITCODE -or $null -eq $state.canChangeTimeLimit) { throw '서비스 응답을 확인할 수 없습니다.' }
+    if ($LASTEXITCODE -or $null -eq $state.canChangeHomeworkLimit) { throw '서비스 응답을 확인할 수 없습니다.' }
+    if ($legacy.Chrome) { New-Item -ItemType File -Path $migration | Out-Null }
 } catch {
     Stop-Service ManagerPC
     foreach ($part in $parts) {

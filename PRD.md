@@ -19,7 +19,7 @@
 
 ## 2. 제작 방향과 기술 스택
 
-자녀는 **일반용 Brave와 학습 전용 Chrome**을 사용하며 Edge는 모든 모드에서 차단한다. Chrome 정책은 기기 전체에 적용하므로 **부모는 Brave 또는 Edge만 사용**한다. 부모의 Brave·Edge 설정과 프로세스는 변경하지 않는다. 정책·시간·암호 판단은 Windows 서비스 한 곳에서 처리한다.
+부모는 **시간 제한**과 **숙제 전용 제한**을 독립적으로 선택한다. 숙제 전용 제한을 켜면 숙제 중 자녀는 Chrome에서 승인된 사이트만 이용한다. 부모 계정의 Chrome과 다른 브라우저, 일반 앱은 제한하지 않는다. 정책·시간·암호 판단은 Windows 서비스 한 곳에서 처리한다.
 
 | 영역 | 선택 기술 | 구현 책임 |
 |---|---|---|
@@ -31,15 +31,17 @@
 | 인증 | [Argon2id](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), 기기별 무작위 솔트 | 검증된 라이브러리로 암호 확인. 부모 Windows 암호와 분리하고 평문 보관 금지 |
 | 시간·전원 | .NET TimeProvider, [QueryUnbiasedInterruptTime](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-queryunbiasedinterrupttime), WTS, [전원 알림](https://learn.microsoft.com/en-us/windows/win32/power/power-setting-guids) | 활성 시간과 UTC 종료 시각 분리. 세션 변경·화면·덮개를 관찰하고 실제 상태와 대조 |
 | 앱 통제 | 정적 AppLocker, 자녀 로컬 정책(`DisableTaskMgr=1` 포함), `WTSEnumerateProcessesEx` | 설치 시 고정 제한을 적용하고 1초마다 자녀 세션의 비허용 앱을 확인한다. |
-| 학습 웹 | Chrome Stable, HKLM 기기 정책 | 등록 사이트에서 승인 범위 계산, Chrome 재시작, 실제 탐색·외부 연결 검증 |
+| 학습 웹 | Chrome Stable, 자녀 사용자 정책 | 등록 사이트에서 승인 범위 계산, 자녀 Chrome 재시작, 실제 탐색·외부 연결 검증 |
 | 검증·배포 | xUnit, .NET CLI, 관리자용 설치·복구 도구 | 가상 시계 단위 시험, Windows 통합 시험, 두 기기 실기 인수 시험 |
 
 ## 3. 모드와 사용자 흐름
 
+일반 설치에서 두 제한을 모두 켠 경우다. 별도 AppLocker 규칙을 설치한 경우에는 정적 앱 제한도 적용된다.
+
 | 상태 | Brave | Chrome | Edge | 일반 앱·게임 | 시간 |
 |---|---|---|---|---|---|
 | 승인 대기 | 제한 | 제한 | 제한 | 제한 | 정지. 필수 OS 기능과 Agent 승인창 유지 |
-| 일반 | 허용 | 등록·활성화한 모든 학습 사이트 | 제한 | 정적 정책을 통과한 앱 허용 | 활성 사용 초 차감 |
+| 일반 | 허용 | 기존 사용자 설정 | 허용 | 허용 | 활성 사용 초 차감 |
 | 숙제 | 제한 | 이번에 승인한 사이트만 | 제한 | 제한 | 승인 종료 시각까지 경과 |
 | 전환 중·오류 | 새 사용 보류 | 기존 세션 종료와 정책 점검 | 제한 | 제한 시도 | 목표 상태로 재조정. 승인한 종료 시각은 유지하고 실패 원인을 표시 |
 
@@ -62,11 +64,11 @@
 
 ### R03 · 잠금·전환과 사용자 보호
 
-관찰 모드에서 부모가 **시간 제한 켜기**를 선택하면 승인 대기 중 자녀 세션에서 화면 잠금과 일반 앱 종료를 적용한다. 부모는 시간 제한을 꺼서 관찰 모드로 돌아갈 수 있다. Chrome과 AppLocker 정책을 적용하는 전체 제한 모드는 별도 설치 절차를 유지한다.
+부모가 **시간 제한 켜기**를 선택하면 승인 대기 중 자녀 세션에서 화면 잠금과 일반 앱 종료를 적용한다. **학습 사이트 → 숙제 전용 제한 켜기**는 승인된 숙제 중에만 자녀 앱을 닫고 자녀 Chrome에 사이트 제한을 적용한다.
 
 - Agent는 남은 시간, 숙제 종료 시각과 사이트를 표시한다. 종료 5분·1분 전 알림과 마지막 10초 카운트다운을 제공한다. 짧은 승인에서는 아직 지나지 않은 알림만 한 번씩 표시한다. 별도 무료 유예는 없다.
 - 카운트다운 전에 저장을 안내한다. 전환·만료 시 비허용 앱에 정상 종료를 요청하고 미응답이면 미저장 여부와 관계없이 강제 종료한다. 자녀 세션의 대상 앱에만 적용한다. 부모·시스템·필수 입력기는 제외한다.
-- **Chrome 전환** — 모드·승인 범위 변경 시 기존 자녀 Chrome의 종료를 확인하고 HKLM 정책에 `RestoreOnStartup=4`와 `RestoreOnStartupURLs`를 포함해 새 목표값을 적용한다. 허용된 상태에서만 자녀 표준 권한으로 Chrome을 재시작해 승인된 시작 주소를 연다. 승인 대기 시 Chrome은 종료 상태로 두고 이전 시작 주소를 제거한다.
+- **Chrome 전환** — 숙제 시작과 승인 범위 변경 시 자녀 Chrome을 닫고 정책을 적용한 뒤 자녀 권한으로 승인된 시작 주소를 연다. 숙제 종료와 제한 해제 시 기존 설정을 복원한다.
 - **단일 Reconcile 루프** — 서비스 기동, 승인·설정 변경, 만료, 세션 복귀 시 DB 원장과 현재 시각으로 목표 상태를 계산한다. 실제 정책과 프로세스를 대조해 불일치를 해소한다. 도중에 중단되면 다음 실행에서 같은 목표 상태로 다시 맞춘다. 이미 일치한 상태에서는 Chrome 중복 기동, 승인 재지급, 시각 재설정이 없어야 한다. 전환 단계별 저널과 중간 정책 백업은 두지 않는다.
 
 - 승인 대기에는 모든 화면에 닫기 버튼 없는 최상위 창을 표시한다. 재로그인해도 서비스가 상태를 다시 계산한다. 창을 닫아도 승인이 생기지 않는다. 적용 실패 시 사용 허가를 내리지 않고 실제 통제 실패는 부모에게 표시한다.
@@ -79,14 +81,14 @@ Admin의 사이트 관리 기능은 **`sites.json` 열기(메모장)**, **검증
 |---|---|
 | schemaVersion, id, revision, name, enabled | 지원 형식, 고유 ID, 변경 버전, 표시 이름과 활성 여부를 검증한다. |
 | startUrl, allowedUrls | HTTPS 시작 주소, 필요한 호스트·포트·경로만 등록한다. 전체 허용, 보호 대상과 충돌하는 예외, 중복 ID와 잘못된 패턴을 거부한다. |
-| microphoneOrigins, allowExport | 마이크 출처와 내보내기 가능 여부를 지정한다. 누락 시 모두 금지한다. 계정·암호·세션 토큰은 넣지 않는다. |
+| microphoneOrigins, allowExport | 누락 시 기본 금지다. 리틀팍스 공식 시작 주소는 예외로 마이크 출처를 자동 추가한다. 계정·암호·세션 토큰은 넣지 않는다. |
 
 새 사이트는 현재 숙제에 자동 추가되지 않는다. 중지·삭제·권한 변경 시 해당 사이트를 현재 승인에서 빼고 정책을 다시 적용한다. 남은 사이트가 없으면 숙제를 종료한다. 불량 파일은 기존 정상본을 보존한다. 두 PC 간에는 검증된 설정만 옮긴다.
 
 | Chrome 사용 범위 | 마이크 | 다운로드(`DownloadRestrictions`) |
 |---|---|---|
-| 승인 대기 | 차단 | Chrome 종료, 값 3으로 복원 |
-| 일반 모드의 학습 사이트 전체 | 활성 규칙의 검증된 녹음 출처만 | 차단(3). 일반 다운로드는 Brave 사용 |
+| 승인 대기 | Chrome 종료 | Chrome 종료 |
+| 일반 모드 | 활성화한 리틀팍스 공식 주소는 항상 허용 | 기존 설정 |
 | 리틀팍스 단독 | 리틀팍스 녹음 출처만 | 미체크 시 차단(3), 체크 시 허용(0) |
 | 캔바 단독 또는 리틀팍스·캔바 동시, 미체크 | 승인된 녹음 출처만. 캔바 단독은 차단 | 차단(3) |
 | 캔바 단독 또는 리틀팍스·캔바 동시, 체크 | 승인된 녹음 출처만. 캔바 단독은 차단 | 허용(0). 다운로드 폴더의 실행 파일은 AppLocker로 차단 |
@@ -95,8 +97,8 @@ Admin의 사이트 관리 기능은 **`sites.json` 열기(메모장)**, **검증
 
 ### R05 · Chrome 정책과 앱 제어
 
-- **고정 경로** — `HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Google\Chrome`(HKLM)을 사용한다. 자녀 로그오프 중에도 서비스가 관리하는 값만 기록하고 더는 쓰지 않는 목록 인덱스를 제거한다. [Chrome 정책 적용 절차](https://support.google.com/chrome/a/answer/7532419?hl=en)에 따라 `chrome://policy`에서 출처·범위·오류를 확인한다.
-- **상시 정책** — `IncognitoModeAvailability=1`, `BrowserGuestModeEnabled=0`, `BrowserAddPersonEnabled=0`, `BrowserSignin=0`, `ExtensionInstallBlocklist=["*"]`, `DeveloperToolsAvailability=2`, `BackgroundModeEnabled=0`, `DnsOverHttpsMode="off"`, `RestoreOnStartup=4`, `RestoreOnStartupURLs`(현재 승인된 시작 주소 목록).
+- **고정 경로** — `HKEY_USERS\<자녀 SID>\SOFTWARE\Policies\Google\Chrome`을 사용한다. 자녀 프로필이 로드되지 않았으면 다음 로그인 때 적용한다. [Chrome 정책 적용 절차](https://support.google.com/chrome/a/answer/7532419?hl=en)에 따라 `chrome://policy`에서 출처·범위·오류를 확인한다.
+- **숙제 중 정책** — `IncognitoModeAvailability=1`, `BrowserGuestModeEnabled=0`, `BrowserAddPersonEnabled=0`, `BrowserSignin=0`, `ExtensionInstallBlocklist=["*"]`, `DeveloperToolsAvailability=2`, `BackgroundModeEnabled=0`, `DnsOverHttpsMode="off"`, `RestoreOnStartup=4`, `RestoreOnStartupURLs`(현재 승인된 시작 주소 목록).
 - **A04 확인 사항** — Google의 [시작 URL 정책 안내](https://chromeenterprise.google/policies/restore-on-startup-ur-ls/)는 Windows에서 AD 또는 Azure AD 가입, Chrome Enterprise Core 등록 중 하나를 지원 조건으로 명시한다. 두 PC에서 관리 상태와 실제 적용 여부를 확인한다. 레지스트리 쓰기 성공만으로 이전 탭 복원 차단을 통과 처리하지 않는다. 정책이 무시되면 미충족으로 기록하고 승인 범위 밖 탭이 열리는 상태로 배포하지 않는다.
 
 - `URLBlocklist`는 전체 차단을 기본으로 하고 `URLAllowlist`에는 선택 범위의 검증된 예외만 둔다. YouTube·단축 링크·동영상 서버·Google 검색·로컬 파일·확장 및 브라우저 내부 설정 접근을 시험한다. `AudioCaptureAllowed=0`과 `AudioCaptureAllowedUrls`의 예외 조합을 실제 녹음으로 확인한다. URL 목록만으로 삽입 콘텐츠와 모든 내부 동작을 분리할 수 있다고 간주하지 않는다.
@@ -114,7 +116,7 @@ Admin의 사이트 관리 기능은 **`sites.json` 열기(메모장)**, **검증
 - 서비스는 승인·취소·거절·암호 실패·정책 오류의 시각, 종류, 사이트 ID, 분량과 결과를 기록한다. 부모만 최근 내역을 조회한다. 비밀값·수업 내용·원본 네트워크 기록은 제외한다. 감사 기록만으로 실제 입력자를 단정하지 않는다.
 - A08에서 SYSTEM 서비스(Session 0)가 `WTSQueryUserToken`과 `CreateProcessAsUser`로 활성 자녀 데스크톱에 표준 권한 Agent를 한 개만 띄우는지 먼저 검증한다.
 - Agent 종료 후 1초 이내 재실행, 서비스 충돌 후 5초 이내 재시작을 목표로 한다. 재시작과 제한 복구 완료 시간을 별도 측정한다. 서비스 중단 중 일반 앱 사용 가능성이 남으므로 강제 종료·재로그인·부팅 경합을 실기 검증한다.
-- 최초 설치 전 HKLM Chrome 정책과 정적 제한(AppLocker, 자녀 레지스트리)의 원본과 키 부재 상태를 한 번 보관한다. 서비스·DB가 작동하지 않아도 부모가 변경분만 원복할 수 있어야 한다. UEFI 관리자 암호, 외부 부팅 제한, Secure Boot, BitLocker 및 복구 키 별도 보관은 부모가 확인하는 설치 체크리스트에 둔다. 자동 변경하지 않는다.
+- 자녀 Chrome에서 변경할 값은 적용 전에 원본과 부재 상태를 보관한다. 정적 제한(AppLocker, 자녀 레지스트리)도 적용 전 백업한다. 서비스·DB가 작동하지 않아도 부모가 변경분만 원복할 수 있어야 한다. UEFI 관리자 암호, 외부 부팅 제한, Secure Boot, BitLocker 및 복구 키 별도 보관은 부모가 확인한다.
 
 ## 4. 인수 기준
 
@@ -130,6 +132,6 @@ Admin의 사이트 관리 기능은 **`sites.json` 열기(메모장)**, **검증
 | AT08 | 작업 관리자 차단, Agent·서비스 종료, 1초 폴링 | 자녀 작업 관리자 차단과 Agent 강제 종료 시도를 확인한다. 시험용 종료 후 Agent 1초·서비스 5초 내 재기동과 실제 제한 복구 시간을 기록한다. 제한 중 Brave·Edge·게임·내장 웹 경로로 미승인 탐색·재생이 성공하면 실패다. |
 
 | AT09 | 강제 전원 차단·날짜 변경·재로그인 | 한도 중복 지급과 반복적인 시간 획득이 없다. 실제 손실 초와 적용 지연을 기록한다. |
-| AT10 | 자녀 로그오프 중 정책 변경, 비상 복구, 두 기기 독립 운영 | 부모가 자녀 로그오프 중에도 HKLM 정책을 변경할 수 있다. 복구는 HKLM Chrome 정책과 정적 제한의 변경분만 원복한다. 부모 Brave·Edge 설정이 유지되고 두 PC의 암호·잔여량·승인·기록은 독립적이다. |
+| AT10 | 자녀 로그오프 중 정책 변경, 비상 복구, 두 기기 독립 운영 | 자녀 로그오프 중 바꾼 설정은 다음 자녀 로그인 때 반영된다. 복구 시 자녀 정책을 원복한다. 부모의 Chrome·Brave·Edge와 앱은 계속 사용할 수 있고 두 PC의 암호·시간·기록은 독립적이다. |
 
 **출시 판단** — 두 기기의 필수 인수 결과가 남고 실패 항목이 해소된 뒤 실사용으로 전환한다. 현재 문서는 목표와 시험 방법을 정의한다. Chrome 정책 호환성, 서비스 정지 중 보호, 절전 동작과 실제 수업 성공은 아직 확인되지 않았다. 물리 접근이나 관리자 권한을 포함한 절대적 차단은 보장하지 않는다.

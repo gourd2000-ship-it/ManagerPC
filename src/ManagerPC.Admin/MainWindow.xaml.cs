@@ -13,7 +13,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool polling;
     private int revision;
-    private bool busy, stopped, timeLimit, first = true;
+    private bool busy, stopped, timeLimit, homeworkLimit, first = true;
     private string? file;
     private sealed class Row(int index, DayPlan p)
     {
@@ -84,6 +84,11 @@ public partial class MainWindow : Window
         Tabs.IsEnabled = Stop.IsEnabled = true;
         var parentOnly = info.Child.Length == 0;
         timeLimit = info.TimeLimitOnly;
+        homeworkLimit = info.HomeworkLimit;
+        HomeworkControls.Visibility = info.CanChangeHomeworkLimit && !FamilyClient.Preview ? Visibility.Visible : Visibility.Collapsed;
+        HomeworkLimit.IsEnabled = info.Configured;
+        HomeworkLimit.Content = homeworkLimit ? "숙제 전용 제한 끄기" : "숙제 전용 제한 켜기";
+        HomeworkState.Text = homeworkLimit ? "자녀 숙제 전용 제한 켜짐" : "자녀 숙제 전용 제한 꺼짐";
         TimeLimit.Visibility = info.CanChangeTimeLimit && !FamilyClient.Preview ? Visibility.Visible : Visibility.Collapsed;
         TimeLimit.IsEnabled = info.Configured;
         TimeLimit.Content = timeLimit ? "시간 제한 끄기" : "시간 제한 켜기";
@@ -98,6 +103,7 @@ public partial class MainWindow : Window
         })
             + $"    ·    오늘 남은 일반 시간 {info.Remaining / 60}분 {info.Remaining % 60}초";
         Detail.Text = info.Fault ?? (FamilyClient.Preview ? "미리보기 • 시험용 암호만 입력하세요. 종료하면 데이터가 사라집니다." :
+            homeworkLimit ? (timeLimit || info.Enforcing ? "시간 제한 켜짐 · 숙제 전용 제한 켜짐" : "시간 제한 꺼짐 · 숙제 전용 제한 켜짐") :
             timeLimit ? "시간 제한 켜짐 • 승인 대기 중에는 자녀 화면을 잠그고 앱을 닫습니다." :
             info.Enforcing ? "사용 제한 적용 모드" :
             info.CanChangeTimeLimit ? "관찰 모드 • 앱과 브라우저를 제한하지 않습니다." :
@@ -149,7 +155,16 @@ public partial class MainWindow : Window
             "사용 가능한 시간이 없으면 자녀 화면이 잠기고 실행 중인 앱이 닫힙니다. 저장하지 않은 내용은 사라질 수 있습니다.\n\n숙제가 끝나도 일반 시간이 남아 있고 허용 시간대라면 계속 사용할 수 있습니다. 시간 제한을 켤까요?",
             "자녀 시간 제한", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         await Run(() => Change(new { action = "timeLimit", enabled }),
-            enabled ? "자녀 계정의 시간 제한을 켰습니다." : "관찰 모드로 전환했습니다.");
+            enabled ? "자녀 계정의 시간 제한을 켰습니다." : "자녀 계정의 시간 제한을 껐습니다.");
+    }
+    async void ChangeHomeworkLimit(object sender, RoutedEventArgs e)
+    {
+        var enabled = !homeworkLimit;
+        if (enabled && MessageBox.Show(this,
+            "숙제 중에는 자녀의 Chrome을 다시 열고 다른 일반 앱을 닫습니다. 저장하지 않은 작업이 사라질 수 있습니다. 숙제 전용 제한을 켤까요?",
+            "숙제 전용 제한", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await Run(() => Change(new { action = "homeworkLimit", enabled }),
+            enabled ? "자녀 계정에서 숙제를 시작하거나 재개하면 적용됩니다." : "숙제 전용 제한을 껐습니다.");
     }
     async void Pause(object sender, RoutedEventArgs e)
     {
@@ -212,6 +227,8 @@ public partial class MainWindow : Window
         "Resumed" => "중지 해제",
         "TimeLimitEnabled" => "시간 제한 켜기",
         "TimeLimitDisabled" => "시간 제한 끄기",
+        "HomeworkLimitEnabled" => "숙제 제한 켜기",
+        "HomeworkLimitDisabled" => "숙제 제한 끄기",
         "ClockConfirmed" => "시계 확인",
         "PolicyError" => "정책 오류",
         "General" => "일반 연장",

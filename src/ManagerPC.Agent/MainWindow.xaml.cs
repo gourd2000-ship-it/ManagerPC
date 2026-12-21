@@ -82,11 +82,15 @@ public partial class MainWindow : Window
         {
             var s = await client.Status();
             status = s;
-            managed = s.Enforcing && !FamilyClient.Preview;
+            var studying = s.HomeworkLimit && s.Homework != null && !FamilyClient.Preview;
+            managed = (s.Enforcing || studying) && !FamilyClient.Preview;
             Connection.Text = FamilyClient.Preview ? "미리보기 · 시험용 암호만" :
+                studying ? "숙제 전용 제한 켜짐" :
+                s.HomeworkLimit && !s.Enforcing ? "숙제 중에만 제한" :
                 s.TimeLimitOnly ? "시간 제한 켜짐" : managed ? "서비스 연결됨" : "관찰 모드";
             Help.Text = managed && s.Mode == OperatingMode.Waiting ?
                 "다시 사용하려면 부모 승인이 필요해요. 계정을 바꾸려면 Ctrl + Alt + Del을 누르고 사용자 전환을 선택하세요." :
+                studying ? "Chrome에서 승인된 학습 사이트만 사용할 수 있어요. 숙제가 끝나기 전에 저장하세요." :
                 managed ? "시간이 끝나면 앱이 닫힐 수 있으니 미리 저장하세요." : "현재는 앱과 브라우저를 제한하지 않습니다.";
             var next = s.Sites.Where(x => x.Enabled).ToArray();
             if (!next.SequenceEqual(available)) { available = next; Rebuild(); }

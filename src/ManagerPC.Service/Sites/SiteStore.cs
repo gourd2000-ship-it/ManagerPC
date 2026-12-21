@@ -39,7 +39,11 @@ public sealed class SiteStore(string path)
             for (int index = 0; index < config.Sites.Count; index++)
             {
                 var rule = config.Sites[index];
-                if (rule.MicrophoneOrigins == null) config.Sites[index] = rule with { MicrophoneOrigins = [] };
+                var origins = rule.MicrophoneOrigins ?? [];
+                if (SiteRules.IsLittleFox(rule) && !origins.Any(o =>
+                    string.Equals(o?.TrimEnd('/'), SiteRules.LittleFoxOrigin, StringComparison.OrdinalIgnoreCase)))
+                    origins = [.. origins, SiteRules.LittleFoxOrigin];
+                config.Sites[index] = rule with { MicrophoneOrigins = origins };
             }
             if (config.Sites.Count > 100 || config.Sites.Sum(s => s.AllowedUrls.Count) > 1000 ||
                 config.Sites.Sum(s => s.MicrophoneOrigins.Count) > 1000 ||

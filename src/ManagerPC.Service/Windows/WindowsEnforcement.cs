@@ -9,7 +9,7 @@ using Microsoft.Win32.SafeHandles;
 namespace ManagerPC.Service.Windows;
 
 [SupportedOSPlatform("windows")]
-internal sealed class WindowsEnforcement(SecurityIdentifier child, ChromeStore? store) : IEnforcement
+internal sealed class WindowsEnforcement(SecurityIdentifier child)
 {
     public int? Session { get; set; }
     static readonly string WindowsRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
@@ -19,11 +19,13 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child, ChromeStore? 
         .FirstOrDefault(File.Exists) ?? "";
     [DllImport("advapi32.dll", SetLastError = true)]
     static extern bool OpenProcessToken(SafeProcessHandle process, int access, out SafeAccessTokenHandle token);
-    public IReadOnlyDictionary<string, object> Read() => store!.Read();
-    public void Write(IReadOnlyDictionary<string, object?> edits) => store!.Write(edits);
-    public void LaunchChrome()
+    public void LaunchChrome(IEnumerable<string> startUrls)
     {
-        if (Session is int session) SessionLauncher.Start(child, session, Chrome, "");
+        if (Session is not int session) return;
+        var urls = startUrls.Select(url => new Uri(url).AbsoluteUri).ToArray();
+        if (urls.Any(url => !url.StartsWith("https://", StringComparison.Ordinal) || url.Contains('"')))
+            throw new InvalidDataException("Invalid Chrome start URL.");
+        SessionLauncher.Start(child, session, Chrome, "--new-window " + string.Join(" ", urls.Select(url => $"\"{url}\"")));
     }
 
     List<WindowsSession.Entry> Children() => WindowsSession.Processes().Where(p => p.Session > 0 && p.Owner == child).ToList();
@@ -39,21 +41,35 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child, ChromeStore? 
         try { using var p = Process.GetProcessById(pid); return p.MainModule?.FileName; }
         catch (Exception e) when (e is Win32Exception or InvalidOperationException or ArgumentException) { return null; }
     }
-    public void Monitor(OperatingMode mode, bool requireAgent, bool managed, bool timeLimitOnly = false)
+    public void Monitor(OperatingMode? restriction, bool requireAgent = true)
     {
-        if (!managed && Session == null) return;
+        if (Session == null) return;
         var children = Children();
         if (Session is int id && requireAgent && !children.Any(p => p.Session == id &&
             p.Name.Equals("ManagerPC.Agent.exe", StringComparison.OrdinalIgnoreCase) &&
             Agent.Equals(Image(p.Id), StringComparison.OrdinalIgnoreCase)))
-            SessionLauncher.Start(child, id, Agent, managed || timeLimitOnly ? "--managed" : "");
-        if (!managed && (!timeLimitOnly || mode != OperatingMode.Waiting)) return;
+            SessionLauncher.Start(child, id, Agent, restriction.HasValue ? "--managed" : "");
+        if (restriction == null) return;
+        Exception? failure = null;
         foreach (var process in children)
         {
-            if (!managed && process.Session != Session) continue;
-            var allowedMode = Session == null || process.Session == Session ? mode : OperatingMode.Waiting;
-            if (AppDecision.Restrict(process.Name, true, allowedMode)) Close(process);
+            if (process.Session != Session) continue;
+            bool restricted = AppDecision.Restrict(process.Name, true, restriction.Value);
+            if (restriction == OperatingMode.Homework && !restricted)
+            {
+                if (process.Name.Equals("chrome.exe", StringComparison.OrdinalIgnoreCase))
+                    restricted = Image(process.Id) is { } image && !Chrome.Equals(image, StringComparison.OrdinalIgnoreCase);
+                else if (process.Name.Equals("ManagerPC.Agent.exe", StringComparison.OrdinalIgnoreCase))
+                    restricted = !Agent.Equals(Image(process.Id), StringComparison.OrdinalIgnoreCase);
+                else if (Image(process.Id) is { } path)
+                    restricted = AppDecision.CanClose(path, WindowsRoot);
+            }
+            if (!restricted) continue;
+            try { Close(process); }
+            catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException)
+            { failure ??= ex; }
         }
+        if (failure != null) throw new IOException("Child app could not be closed.", failure);
     }
     private void Close(WindowsSession.Entry entry)
     {
