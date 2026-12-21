@@ -39,16 +39,18 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child, ChromeStore? 
         try { using var p = Process.GetProcessById(pid); return p.MainModule?.FileName; }
         catch (Exception e) when (e is Win32Exception or InvalidOperationException or ArgumentException) { return null; }
     }
-    public void Monitor(OperatingMode mode, bool requireAgent, bool managed)
+    public void Monitor(OperatingMode mode, bool requireAgent, bool managed, bool timeLimitOnly = false)
     {
+        if (!managed && Session == null) return;
         var children = Children();
         if (Session is int id && requireAgent && !children.Any(p => p.Session == id &&
             p.Name.Equals("ManagerPC.Agent.exe", StringComparison.OrdinalIgnoreCase) &&
             Agent.Equals(Image(p.Id), StringComparison.OrdinalIgnoreCase)))
-            SessionLauncher.Start(child, id, Agent, managed ? "--managed" : "");
-        if (!managed) return;
+            SessionLauncher.Start(child, id, Agent, managed || timeLimitOnly ? "--managed" : "");
+        if (!managed && (!timeLimitOnly || mode != OperatingMode.Waiting)) return;
         foreach (var process in children)
         {
+            if (!managed && process.Session != Session) continue;
             var allowedMode = Session == null || process.Session == Session ? mode : OperatingMode.Waiting;
             if (AppDecision.Restrict(process.Name, true, allowedMode)) Close(process);
         }

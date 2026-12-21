@@ -5,12 +5,13 @@
  <DockPanel Margin="26">
  <StackPanel DockPanel.Dock="Top">
  <DockPanel><Button DockPanel.Dock="Right" Content="새로 고침" Click="Reload"/>
+ <Button x:Name="TimeLimit" DockPanel.Dock="Right" Content="시간 제한 켜기" Click="ChangeTimeLimit" Visibility="Collapsed"/>
  <Button x:Name="ConnectChild" DockPanel.Dock="Right" Content="자녀 계정 연결" Click="Connect" Visibility="Collapsed"/>
  <StackPanel><TextBlock Text="MANAGER PC     /     부모 관리" Foreground="#186B60" FontWeight="Bold"/>
  <TextBlock x:Name="TitleLine" FontSize="23" FontWeight="Bold" Text="자녀 계정 확인 중"/></StackPanel></DockPanel>
  <Border Background="#143E40" CornerRadius="13" Padding="18,12" Margin="0,18,0,18">
  <DockPanel><Button x:Name="Stop" DockPanel.Dock="Right" Click="Pause" Background="#AB4334" Content="사용 중지"/>
- <StackPanel><TextBlock x:Name="Summary" Foreground="White" FontSize="18" FontWeight="Bold" Text="연결 대기"/>
+ <StackPanel><TextBlock x:Name="Summary" Foreground="White" FontSize="18" FontWeight="Bold" TextWrapping="Wrap" Text="연결 대기"/>
  <TextBlock x:Name="Detail" Foreground="#CAEBDB" Margin="0,4,0,0" TextWrapping="Wrap"/></StackPanel></DockPanel></Border>
  </StackPanel>
  <TextBlock DockPanel.Dock="Bottom" x:Name="Notice" Foreground="#953D2C" Margin="0,12,0,0" TextWrapping="Wrap" MinHeight="24"/>
@@ -27,8 +28,8 @@
  <DataGridTextColumn Width="*" Header="종료" Binding="{Binding End}"/>
  </DataGrid.Columns></DataGrid></DockPanel></TabItem>
  <TabItem Header="학습 사이트"><DockPanel>
- <TextBlock DockPanel.Dock="Top" Text="파일에서 사이트를 추가하고 저장한 뒤 다시 불러오세요. 비활성화하면 진행 중인 숙제에서도 제외됩니다." TextWrapping="Wrap"/>
- <WrapPanel DockPanel.Dock="Top" Margin="0,10"><Button Content="sites.json 열기" Click="OpenSites"/><Button Content="검증 후 다시 불러오기" Click="Import"/><Button Content="선택 사이트 켜기 / 끄기" Click="Toggle"/></WrapPanel>
+ <TextBlock DockPanel.Dock="Top" Text="사이트를 선택하여 사용 및 내보내기 가능 여부를 변경하세요. 설정을 변경하면 해당 사이트가 진행 중인 숙제에서 제외됩니다. 사이트 추가는 파일을 편집한 뒤 다시 불러오세요." TextWrapping="Wrap"/>
+ <WrapPanel DockPanel.Dock="Top" Margin="0,10"><Button Content="sites.json 열기" Click="OpenSites"/><Button Content="검증 후 다시 불러오기" Click="Import"/><Button Content="선택 사이트 켜기 / 끄기" Click="Toggle"/><Button Content="내보내기 가능 변경" Click="ToggleExport"/></WrapPanel>
  <DataGrid x:Name="Sites" MinColumnWidth="126" IsReadOnly="True" SelectionMode="Single"><DataGrid.Columns>
  <DataGridTextColumn Width="*" Header="이름" Binding="{Binding Name}"/>
  <DataGridTextColumn Width="*" Header="ID" Binding="{Binding Id}"/>

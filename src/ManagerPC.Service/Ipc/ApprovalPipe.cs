@@ -78,9 +78,11 @@ public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool 
             {
                 case { Action: "schedule", Days: { } days }: family.Schedule(days); break;
                 case { Action: "stop", Enabled: bool stop }: family.Stop(stop); break;
+                case { Action: "timeLimit", Enabled: bool limit }: family.SetTimeLimit(limit); break;
                 case { Action: "confirmClock" }: family.ConfirmClock(); break;
                 case { Action: "import", Json: string data }: family.Import(data); break;
                 case { Action: "toggle", Site: string id, Enabled: bool enabled }: family.Toggle(id, enabled); break;
+                case { Action: "exportCapability", Site: string id, Enabled: bool enabled }: family.SetExportCapability(id, enabled); break;
                 case { Action: "sites" }: return JsonSerializer.Serialize(new { json = family.SiteJson() });
                 case { Action: "status" or "audit" }: break;
                 default: return Denied;

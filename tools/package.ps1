@@ -13,7 +13,7 @@ Copy-Item -LiteralPath "$repo\config" -Destination "$dir\config" -Recurse
 Copy-Item -LiteralPath "$repo\docs\installation.md" -Destination "$dir\README.md"
 Copy-Item -LiteralPath "$repo\preview.cmd" -Destination "$dir\preview.cmd"
 Copy-Item -LiteralPath "$repo\check-pc.cmd" -Destination "$dir\check-pc.cmd"
-foreach($action in @('install','recover','uninstall')){
+foreach($action in @('install','update','recover','uninstall')){
     Copy-Item -LiteralPath "$repo\$action.cmd" -Destination $dir
 }
 Copy-Item -LiteralPath "$repo\docs\acceptance" -Destination "$dir\acceptance" -Recurse

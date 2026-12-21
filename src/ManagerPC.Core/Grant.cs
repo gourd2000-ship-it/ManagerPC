@@ -7,5 +7,5 @@ public enum GrantResult { Granted, BadPassword, Throttled, Duplicate, Invalid, N
 
 public sealed record GrantRequest([property: JsonPropertyName("requestId")] Guid Id,
     GrantKind Kind, int Minutes, string[] SiteIds, bool Export);
-public sealed record HomeworkGrant(DateTimeOffset Deadline, string[] SiteIds, bool Export);
+public sealed record HomeworkGrant(DateTimeOffset Deadline, string[] SiteIds, bool Export, DateTimeOffset? PausedAt = null);
 public sealed record GrantStatus(bool Configured, long ExtraSeconds, HomeworkGrant? Homework, DateTimeOffset? RetryAt);

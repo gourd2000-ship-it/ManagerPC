@@ -31,7 +31,10 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
         var sitesPath = Path.Combine(path, "sites.json");
         if (!File.Exists(sitesPath)) new SiteStore(sitesPath).Replace(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sites.json")));
         var family = new FamilySession(db, path, TimeProvider.System, child?.Translate(typeof(NTAccount)).Value ?? "")
-        { Enforcing = managed, AwakeTicks = WindowsSession.AwakeTicks };
+        {
+            Enforcing = managed, AwakeTicks = WindowsSession.AwakeTicks,
+            AllowTimeLimit = child != null && !managed && WindowsSession.UnmanagedDevice()
+        };
         if (child == null)
         {
             var registration = new ApprovalPipe(ApprovalPipe.ParentName, parent, true, family.Handler,
@@ -55,12 +58,11 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
                 if (listen.IsCompleted) break;
                 try
                 {
-                    var target = WindowsSession.ActiveChild(child);
+                    var (target, parentActive) = WindowsSession.ConsoleUser(child, parent);
                     platform.Session = target;
-                    var state = family.Tick(windows.Active(target));
-                    var policy = ChromePolicy.Build(state.Mode, family.Sites, state.Homework);
-                    platform.Monitor(state.Mode, true, managed);
-                    if (managed) coordinator.Apply(policy, target);
+                    var state = family.Tick(windows.Active(target), parentConsole: parentActive);
+                    platform.Monitor(state.Mode, true, managed, state.TimeLimitOnly);
+                    if (managed) coordinator.Apply(ChromePolicy.Build(state.Mode, family.Sites, state.Homework), target);
                     family.Fault = null;
                 }
                 catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or InvalidDataException)

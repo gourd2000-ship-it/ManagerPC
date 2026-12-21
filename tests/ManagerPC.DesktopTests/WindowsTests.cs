@@ -59,7 +59,7 @@ public class WindowsTests
         using var me = WindowsIdentity.GetCurrent();
         var db = new Database(Path.Combine(folder.FullName, "view.db"));
         db.Initialize();
-        var family = new FamilySession(db, folder.FullName, TimeProvider.System);
+        var family = new FamilySession(db, folder.FullName, TimeProvider.System) { AllowTimeLimit = true };
         family.Import(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sites.json")));
         var suffix = Guid.NewGuid().ToString();
         var run = FamilyHost.Listen(family, me.User!, me.User!, suffix, () => (uint)System.Diagnostics.Process.GetCurrentProcess().SessionId, stop.Token);
@@ -72,11 +72,18 @@ public class WindowsTests
             ((PasswordBox)admin.FindName("Repeat")).Password = "test-only";
             await admin.SavePasswordAsync();
             Assert.True(family.Snapshot().Configured);
+            family.SetTimeLimit(true);
+            await admin.RefreshAsync();
+            Assert.Equal("시간 제한 끄기", ((Button)admin.FindName("TimeLimit")).Content);
             await agent.RefreshAsync();
+            Assert.True(agent.Topmost);
+            Assert.Equal(WindowStyle.None, agent.WindowStyle);
             ((ComboBox)agent.FindName("Minutes")).Text = "10";
             ((PasswordBox)agent.FindName("Secret")).Password = "test-only";
             await agent.SubmitAsync();
             Assert.Equal(600, family.Snapshot().ExtraSeconds);
+            Assert.False(agent.Topmost);
+            Assert.Equal(WindowStyle.SingleBorderWindow, agent.WindowStyle);
             family.Toggle("canva", true);
             family.Toggle("fox", true);
             await admin.RefreshAsync();
@@ -91,7 +98,7 @@ public class WindowsTests
             var choices = ((Panel)agent.FindName("Choices")).Children.OfType<CheckBox>().ToArray();
             Assert.Equal(2, choices.Length);
             choices[0].IsChecked = true;
-            Assert.Equal(Visibility.Collapsed, ((CheckBox)agent.FindName("Export")).Visibility);
+            Assert.Equal(Visibility.Visible, ((CheckBox)agent.FindName("Export")).Visibility);
             choices[1].IsChecked = true;
             Assert.Empty(((TextBlock)agent.FindName("Message")).Text);
             var export = (CheckBox)agent.FindName("Export");
@@ -106,9 +113,17 @@ public class WindowsTests
             var history = await new FamilyClient(true, suffix, me.User!).Audit();
             Assert.Contains(history, x => x.Export && x.SiteIds.Contains("canva"));
             Capture(agent, "homework");
+            family.Tick(false, parentConsole: true);
+            await admin.RefreshAsync();
+            Assert.Contains("일시정지", ((TextBlock)admin.FindName("Summary")).Text);
+            Assert.DoesNotContain("종료", ((TextBlock)admin.FindName("Detail")).Text);
             family.Stop(true);
             await agent.RefreshAsync();
+            Assert.True(agent.Topmost);
             Assert.Contains("중지", ((TextBlock)agent.FindName("Mode")).Text);
+            family.SetTimeLimit(false);
+            await agent.RefreshAsync();
+            Assert.False(agent.Topmost);
             foreach (var window in new Window[] { agent, admin })
             {
                 window.Measure(new Size(window.Width, window.Height));

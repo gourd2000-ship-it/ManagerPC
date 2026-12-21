@@ -19,7 +19,7 @@ public class FamilyPipeTests
         var owner = me.User!;
         var db = new Database(Path.Combine(folder.FullName, "data.db"));
         db.Initialize();
-        var family = new FamilySession(db, folder.FullName, TimeProvider.System);
+        var family = new FamilySession(db, folder.FullName, TimeProvider.System) { AllowTimeLimit = true };
         var channel = Guid.NewGuid().ToString();
         var run = FamilyHost.Listen(family, owner, owner, channel, () => (uint)System.Diagnostics.Process.GetCurrentProcess().SessionId, stop.Token);
         try
@@ -27,13 +27,24 @@ public class FamilyPipeTests
             var parent = new FamilyClient(true, channel, owner);
             var child = new FamilyClient(false, channel, owner);
             await parent.Command(new { action = "password", password = "test" });
+            await parent.Command(new { action = "timeLimit", enabled = true });
+            await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "timeLimit", enabled = false }));
+            Assert.True((await child.Status()).TimeLimitOnly);
             await parent.Command(new { action = "schedule", days = Week.Uniform(15, 0, 1440) });
             Assert.Equal(900, (await child.Status()).Remaining);
             await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "stop", enabled = true }));
             await parent.Command(new { action = "import", json = SessionFlowTests.Sites });
+            await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "exportCapability", site = "art", enabled = false }));
+            await parent.Command(new { action = "exportCapability", site = "art", enabled = false });
+            Assert.False(Assert.Single((await parent.Status()).Sites).AllowExport);
+            await parent.Command(new { action = "exportCapability", site = "art", enabled = true });
             var req = new GrantRequest(Guid.NewGuid(), GrantKind.Homework, 10, ["art"], true);
             await child.Command(new { action = "grant", password = "test", request = req });
             Assert.True((await child.Status()).Homework!.Export);
+            await parent.Command(new { action = "exportCapability", site = "art", enabled = false });
+            Assert.Null((await child.Status()).Homework);
+            await parent.Command(new { action = "exportCapability", site = "art", enabled = true });
+            await child.Command(new { action = "grant", password = "test", request = req with { Id = Guid.NewGuid() } });
             await parent.Command(new { action = "toggle", site = "art", enabled = false });
             Assert.Null((await child.Status()).Homework);
             await parent.Command(new { action = "stop", enabled = true });

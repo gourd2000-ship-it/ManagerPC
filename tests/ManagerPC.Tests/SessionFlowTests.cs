@@ -94,6 +94,68 @@ public class SessionFlowTests : IDisposable
     {"schemaVersion":1,"sites":[{"id":"art","name":"Art","startUrl":"https://art.example/","enabled":true,"allowExport":true,"allowedUrls":["https://art.example/"],"microphoneOrigins":[]}]}
     """;
     [Fact]
+    public void ParentConsoleFreezesHomeworkThroughMidnightAndRestartUntilChildReturns()
+    {
+        session.Import(Sites);
+        session.Schedule(Week.Uniform(0, 0, 1440));
+        session.Tick(true);
+        Assert.Equal(GrantResult.Granted, session.Grant(new(Guid.NewGuid(), GrantKind.Homework, 1, ["art"], true), "test"));
+        Advance(13);
+        var paused = session.Tick(false, parentConsole: true);
+        Assert.Equal(47, paused.UntilEnd);
+        Assert.Equal(clock.Utc, paused.Homework!.PausedAt);
+        Advance(120);
+        Assert.Equal(47, session.Snapshot().UntilEnd);
+        var next = Open();
+        Assert.Equal(47, next.Tick(false, parentConsole: true).UntilEnd);
+        Advance(30);
+        var resumed = next.Tick(true, parentConsole: false);
+        Assert.Null(resumed.Homework!.PausedAt);
+        Assert.True(resumed.Homework.Export);
+        Assert.Equal(clock.Utc.AddSeconds(47), resumed.Homework.Deadline);
+        Advance(20);
+        Assert.Equal(27, next.Tick(false, parentConsole: true).UntilEnd);
+        Advance(40);
+        Assert.Equal(27, next.Tick(true, parentConsole: false).UntilEnd);
+        Advance(27);
+        Assert.Equal(OperatingMode.Waiting, next.Tick(true).Mode);
+        Assert.Null(next.Tick(false, parentConsole: true).Homework);
+    }
+
+    [Fact]
+    public void PausedHomeworkStillLosesRevokedSite()
+    {
+        session.Import(Sites);
+        session.Grant(new(Guid.NewGuid(), GrantKind.Homework, 1, ["art"], false), "test");
+        session.Tick(false, parentConsole: true);
+        Advance(90);
+        session.Toggle("art", false);
+        session.Toggle("art", true);
+        Assert.Null(session.Tick(true, parentConsole: false).Homework);
+    }
+
+    [Fact]
+    public void TimedModePersistsAndWaitsOnlyAfterBothAllowancesRunOut()
+    {
+        Assert.Throws<UnauthorizedAccessException>(() => session.SetTimeLimit(true));
+        FamilySession Timed() => new(db, folder.FullName, clock) { AllowTimeLimit = true };
+        Timed().SetTimeLimit(true);
+        var current = Timed();
+        current.Import(Sites);
+        current.Tick(true);
+        current.Grant(new(Guid.NewGuid(), GrantKind.Homework, 1, ["art"], false), "test");
+        Advance(60);
+        Assert.Equal(OperatingMode.General, current.Tick(true).Mode);
+        Advance(60);
+        var end = current.Tick(true);
+        Assert.True(end.Enforcing && end.TimeLimitOnly);
+        Assert.Equal(OperatingMode.Waiting, end.Mode);
+        current.Grant(new(Guid.NewGuid(), GrantKind.General, 1, [], false), "test");
+        Assert.Equal(OperatingMode.General, current.Snapshot().Mode);
+        current.SetTimeLimit(false);
+        Assert.False(Timed().Snapshot().Enforcing);
+    }
+    [Fact]
     public void BadFileDoesNotReplaceApprovedRulesAndToggleRevokesPermanently()
     {
         session.Import(Sites);

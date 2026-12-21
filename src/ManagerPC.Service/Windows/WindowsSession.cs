@@ -26,6 +26,14 @@ public sealed class WindowsSession : IDisposable
     [DllImport("wtsapi32.dll", SetLastError = true)] internal static extern bool WTSQueryUserToken(int id, out SafeAccessTokenHandle token);
     [DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();
     [DllImport("kernel32.dll")] static extern bool QueryUnbiasedInterruptTime(out long time);
+    [DllImport("MDMRegistration.dll", ExactSpelling = true)]
+    static extern int IsDeviceRegisteredWithManagement(out bool registered, uint length, nint name);
+
+    public static bool UnmanagedDevice()
+    {
+        try { return IsDeviceRegisteredWithManagement(out var registered, 0, 0) == 0 && !registered; }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { return false; }
+    }
 
     public static long AwakeTicks() => QueryUnbiasedInterruptTime(out var t) ? t : throw new Win32Exception();
     public static List<Entry> Processes()
@@ -57,16 +65,17 @@ public sealed class WindowsSession : IDisposable
         }
         finally { WTSFreeMemory(data); }
     }
-    public static int? ActiveChild(SecurityIdentifier sid)
+    public static int? ActiveChild(SecurityIdentifier sid) => ConsoleUser(sid, null).Child;
+    public static (int? Child, bool? Parent) ConsoleUser(SecurityIdentifier sid, SecurityIdentifier? parent)
     {
         int id = unchecked((int)WTSGetActiveConsoleSessionId());
-        if (id <= 0 || !WTSQueryUserToken(id, out var token)) return null;
+        if (id <= 0 || !WTSQueryUserToken(id, out var token)) return (null, null);
         using (token) using (var user = new WindowsIdentity(token.DangerousGetHandle()))
         {
-            if (user.User != sid) return null;
+            if (user.User != sid) return (null, parent != null && user.User == parent);
             if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator))
                 throw new UnauthorizedAccessException("Child account must be standard.");
-            return id;
+            return (id, false);
         }
     }
     // The display signal is aggregate. A closed lid must not override an active external screen.

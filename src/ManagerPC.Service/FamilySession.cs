@@ -18,13 +18,15 @@ public sealed class FamilySession
     internal GrantHandler Handler => grants;
     private DayPlan[] week;
     private SiteConfiguration rules;
-    private bool stopped, hold, active, initialized;
+    private bool stopped, hold, active, initialized, timeLimit;
     private long lastStamp, pendingTicks, lastAwake;
     public Func<long>? AwakeTicks { get; init; }
     private DateTimeOffset lastUtc, checkpoint;
     private FamilyStatus? previous;
     private static readonly JsonSerializerOptions Web = JsonSerializerOptions.Web;
     public bool Enforcing { get; init; }
+    public bool AllowTimeLimit { get; init; }
+    private bool CanChangeTimeLimit => AllowTimeLimit && !Enforcing && child.Length > 0;
     public string? Fault { get; set; }
     public SiteRule[] Sites { get { lock (gate) return rules.Sites.ToArray(); } }
     public FamilySession(Database db, string folder, TimeProvider clock, string child = "시험 계정")
@@ -34,9 +36,11 @@ public sealed class FamilySession
         var saved = Ledger.Write(db, l =>
         {
             string? Read(string key) => (string?)l.Scalar("SELECT value FROM settings WHERE key=$p0", key);
-            return (Week: Read("week"), Stop: Read("stop"), Hold: Read("hold"), When: Read("clock"), Rules: Read("rules"), Fraction: Read("fraction"));
+            return (Week: Read("week"), Stop: Read("stop"), Hold: Read("hold"), When: Read("clock"),
+                Rules: Read("rules"), Fraction: Read("fraction"), TimeLimit: Read("timeLimit"));
         });
         stopped = saved.Stop == "1"; hold = saved.Hold == "1";
+        timeLimit = saved.TimeLimit == "1";
         week = saved.Week == null ? Week.Uniform(0, 0, 1440) : JsonSerializer.Deserialize<DayPlan[]>(saved.Week)!;
         Week.Validate(week);
         lastUtc = saved.When == null ? clock.GetUtcNow() : DateTimeOffset.Parse(saved.When, System.Globalization.CultureInfo.InvariantCulture);
@@ -91,6 +95,20 @@ public sealed class FamilySession
             Tick(active);
         }
     }
+    public void SetTimeLimit(bool enabled)
+    {
+        lock (gate)
+        {
+            if (!CanChangeTimeLimit || !grants.Status().Configured) throw new UnauthorizedAccessException();
+            if (timeLimit == enabled) return;
+            Ledger.Write(db, l =>
+            {
+                Put(l, "timeLimit", enabled ? "1" : "0");
+                return l.Record(enabled ? AuditKind.TimeLimitEnabled : AuditKind.TimeLimitDisabled, clock.GetUtcNow());
+            });
+            timeLimit = enabled;
+        }
+    }
     public void ConfirmClock()
     {
         lock (gate)
@@ -133,8 +151,17 @@ public sealed class FamilySession
             Import(JsonSerializer.Serialize(updated, Web));
         }
     }
+    public void SetExportCapability(string id, bool enabled)
+    {
+        lock (gate)
+        {
+            if (!rules.Sites.Any(s => s.Id == id)) throw new ArgumentException();
+            var updated = rules with { Sites = rules.Sites.Select(s => s.Id == id ? s with { AllowExport = enabled } : s).ToList() };
+            Import(JsonSerializer.Serialize(updated, Web));
+        }
+    }
     public FamilyStatus Snapshot() { lock (gate) return Tick(active); }
-    public FamilyStatus Tick(bool isActive, bool flush = false)
+    public FamilyStatus Tick(bool isActive, bool flush = false, bool? parentConsole = null)
     {
         lock (gate)
         {
@@ -177,15 +204,16 @@ public sealed class FamilySession
                     }
                 }
             }
-            var g = grants.Status();
+            var g = grants.Status(parentConsole, now);
+            var homeworkNow = g.Homework?.PausedAt ?? now;
             var today = week[(int)date.DayOfWeek];
             var used = db.GetUsage(date) + pendingTicks / TimeSpan.TicksPerSecond;
             var remaining = DailyBudget.RemainingSeconds(today.Minutes * 60, g.ExtraSeconds, used);
             int window = today.SecondsLeft((int)now.ToOffset(TimeSpan.FromHours(9)).TimeOfDay.TotalSeconds);
-            var mode = SessionDecision.Evaluate(stopped, hold || !g.Configured || Fault != null, g.Homework?.Deadline, remaining, window > 0, now);
+            var mode = SessionDecision.Evaluate(stopped, hold || !g.Configured || Fault != null, g.Homework?.Deadline, remaining, window > 0, homeworkNow);
             long end = mode switch
             {
-                OperatingMode.Homework => (long)Math.Ceiling((g.Homework!.Deadline - now).TotalSeconds),
+                OperatingMode.Homework => (long)Math.Ceiling((g.Homework!.Deadline - homeworkNow).TotalSeconds),
                 OperatingMode.General => Math.Min(remaining, window),
                 _ => 0
             };
@@ -193,9 +221,10 @@ public sealed class FamilySession
                 pendingTicks >= 30 * TimeSpan.TicksPerSecond || now - checkpoint >= TimeSpan.FromSeconds(30))
                 Persist(date, now, false);
             active = isActive; lastAwake = awake; lastStamp = stamp; lastUtc = now; initialized = true;
+            var timed = CanChangeTimeLimit && timeLimit && g.Configured;
             return previous = new(mode, remaining, end, g.Homework, stopped, hold, g.Configured, g.RetryAt,
                 rules.Sites.Select(s => new SiteChoice(s.Id, s.Name, s.Enabled, s.AllowExport)).ToArray(),
-                week.ToArray(), child, Enforcing, Fault, g.ExtraSeconds);
+                week.ToArray(), child, Enforcing || timed, Fault, g.ExtraSeconds, timed, CanChangeTimeLimit);
         }
     }
     private void Persist(DateOnly date, DateTimeOffset now, bool endOfDay)

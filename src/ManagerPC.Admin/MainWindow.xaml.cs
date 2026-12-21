@@ -13,7 +13,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool polling;
     private int revision;
-    private bool busy, stopped, first = true;
+    private bool busy, stopped, timeLimit, first = true;
     private string? file;
     private sealed class Row(int index, DayPlan p)
     {
@@ -40,7 +40,7 @@ public partial class MainWindow : Window
             Left = area.Left + Math.Max(0, (area.Width - Width - 482) / 2);
             Top = area.Top + Math.Max(0, (area.Height - Height) / 2);
         }
-        Tabs.IsEnabled = Stop.IsEnabled = false;
+        Tabs.IsEnabled = Stop.IsEnabled = TimeLimit.IsEnabled = false;
         Loaded += async (_, _) => { await Run(RefreshAsync); if (IsLoaded) timer.Start(); };
         Closed += (_, _) => timer.Stop();
         timer.Tick += async (_, _) =>
@@ -61,7 +61,7 @@ public partial class MainWindow : Window
     {
         Summary.Text = "서비스 연결 끊김";
         Detail.Text = "연결을 다시 시도하고 있습니다. 서비스와 부모 계정을 확인하세요.";
-        Tabs.IsEnabled = Stop.IsEnabled = false;
+        Tabs.IsEnabled = Stop.IsEnabled = TimeLimit.IsEnabled = false;
         Secret.Clear();
         Repeat.Clear();
     }
@@ -83,18 +83,25 @@ public partial class MainWindow : Window
         var reconnect = !Tabs.IsEnabled;
         Tabs.IsEnabled = Stop.IsEnabled = true;
         var parentOnly = info.Child.Length == 0;
+        timeLimit = info.TimeLimitOnly;
+        TimeLimit.Visibility = info.CanChangeTimeLimit && !FamilyClient.Preview ? Visibility.Visible : Visibility.Collapsed;
+        TimeLimit.IsEnabled = info.Configured;
+        TimeLimit.Content = timeLimit ? "시간 제한 끄기" : "시간 제한 켜기";
         TitleLine.Text = parentOnly ? $"부모 관리자 · {Environment.UserName}" : info.Child;
         ConnectChild.Visibility = parentOnly && info.Configured ? Visibility.Visible : Visibility.Collapsed;
         Stop.Visibility = parentOnly ? Visibility.Collapsed : Visibility.Visible;
         Summary.Text = (info.Stopped ? "사용 중지" : info.ClockHold ? "시계 확인 필요" : info.Mode switch
         {
             OperatingMode.General => "일반 사용",
-            OperatingMode.Homework => $"숙제 중 {info.UntilEnd / 60}분 {info.UntilEnd % 60}초 남음",
+            OperatingMode.Homework => $"{(info.Homework?.PausedAt != null ? "숙제 일시정지" : "숙제 중")} {info.UntilEnd / 60}분 {info.UntilEnd % 60}초 남음",
             _ => "승인 대기"
         })
             + $"    ·    오늘 남은 일반 시간 {info.Remaining / 60}분 {info.Remaining % 60}초";
         Detail.Text = info.Fault ?? (FamilyClient.Preview ? "미리보기 • 시험용 암호만 입력하세요. 종료하면 데이터가 사라집니다." :
-            info.Enforcing ? "사용 제한 적용 모드" : "관찰 모드 • 앱과 브라우저를 제한하지 않습니다.");
+            timeLimit ? "시간 제한 켜짐 • 승인 대기 중에는 자녀 화면을 잠그고 앱을 닫습니다." :
+            info.Enforcing ? "사용 제한 적용 모드" :
+            info.CanChangeTimeLimit ? "관찰 모드 • 앱과 브라우저를 제한하지 않습니다." :
+            "관찰 모드 • 기기 관리 상태와 서비스 버전을 확인하세요.");
         if (parentOnly)
         {
             Summary.Text = info.Configured ? "관리자 등록 완료" : "부모 앱 암호 등록 필요";
@@ -104,7 +111,9 @@ public partial class MainWindow : Window
         else if (info.Fault == null && info.Mode == OperatingMode.Homework && info.Homework is { } homework)
         {
             var names = info.Sites.Where(s => homework.SiteIds.Contains(s.Id)).Select(s => s.Name);
-            Detail.Text += $"\n{homework.Deadline.ToOffset(TimeSpan.FromHours(9)):HH:mm} 종료 · {string.Join(", ", names)} · 내보내기 {(homework.Export ? "허용" : "차단")}";
+            var end = homework.PausedAt != null ? "자녀 계정으로 돌아가면 재개" :
+                $"{homework.Deadline.ToOffset(TimeSpan.FromHours(9)):HH:mm} 종료";
+            Detail.Text += $"\n{end} · {string.Join(", ", names)} · 내보내기 {(homework.Export ? "허용" : "차단")}";
         }
         Stop.Content = (stopped = info.Stopped) ? "중지 해제" : "사용 중지";
         Clock.Visibility = info.ClockHold ? Visibility.Visible : Visibility.Collapsed;
@@ -133,6 +142,15 @@ public partial class MainWindow : Window
         Plans.ItemsSource = null;
         ShowStatus(info, true);
     });
+    async void ChangeTimeLimit(object sender, RoutedEventArgs e)
+    {
+        var enabled = !timeLimit;
+        if (enabled && MessageBox.Show(this,
+            "사용 가능한 시간이 없으면 자녀 화면이 잠기고 실행 중인 앱이 닫힙니다. 저장하지 않은 내용은 사라질 수 있습니다.\n\n숙제가 끝나도 일반 시간이 남아 있고 허용 시간대라면 계속 사용할 수 있습니다. 시간 제한을 켤까요?",
+            "자녀 시간 제한", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await Run(() => Change(new { action = "timeLimit", enabled }),
+            enabled ? "자녀 계정의 시간 제한을 켰습니다." : "관찰 모드로 전환했습니다.");
+    }
     async void Pause(object sender, RoutedEventArgs e)
     {
         if (!stopped && MessageBox.Show(this, "사용을 중지하면 숙제와 추가 시간이 취소됩니다. 계속할까요?", "사용 중지", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
@@ -163,6 +181,11 @@ public partial class MainWindow : Window
         if (Sites.SelectedItem is not SiteChoice site) throw new InvalidOperationException("목록에서 사이트를 선택하세요.");
         await Change(new { action = "toggle", site = site.Id, enabled = !site.Enabled });
     }, "사이트 사용 상태를 변경했습니다. 편집 중인 파일이 있다면 변경 내용을 확인하세요.");
+    async void ToggleExport(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        if (Sites.SelectedItem is not SiteChoice site) throw new InvalidOperationException("목록에서 사이트를 선택하세요.");
+        await Change(new { action = "exportCapability", site = site.Id, enabled = !site.AllowExport });
+    }, "내보내기 가능 여부를 변경했습니다. 편집 중인 파일이 있다면 변경 내용을 확인하세요.");
     async void OpenSites(object sender, RoutedEventArgs e) => await Run(async () =>
     {
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ManagerPC", FamilyClient.Preview ? "Preview" : "Admin");
@@ -187,6 +210,8 @@ public partial class MainWindow : Window
         "AuthenticationThrottled" => "인증 대기",
         "ManualStop" => "수동 중지",
         "Resumed" => "중지 해제",
+        "TimeLimitEnabled" => "시간 제한 켜기",
+        "TimeLimitDisabled" => "시간 제한 끄기",
         "ClockConfirmed" => "시계 확인",
         "PolicyError" => "정책 오류",
         "General" => "일반 연장",

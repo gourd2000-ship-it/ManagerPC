@@ -83,8 +83,11 @@ public partial class MainWindow : Window
             var s = await client.Status();
             status = s;
             managed = s.Enforcing && !FamilyClient.Preview;
-            Connection.Text = FamilyClient.Preview ? "미리보기 · 시험용 암호만" : managed ? "서비스 연결됨" : "관찰 모드";
-            Help.Text = managed ? "시간이 끝나면 앱이 닫힐 수 있으니 미리 저장하세요." : "현재는 앱과 브라우저를 제한하지 않습니다.";
+            Connection.Text = FamilyClient.Preview ? "미리보기 · 시험용 암호만" :
+                s.TimeLimitOnly ? "시간 제한 켜짐" : managed ? "서비스 연결됨" : "관찰 모드";
+            Help.Text = managed && s.Mode == OperatingMode.Waiting ?
+                "다시 사용하려면 부모 승인이 필요해요. 계정을 바꾸려면 Ctrl + Alt + Del을 누르고 사용자 전환을 선택하세요." :
+                managed ? "시간이 끝나면 앱이 닫힐 수 있으니 미리 저장하세요." : "현재는 앱과 브라우저를 제한하지 않습니다.";
             var next = s.Sites.Where(x => x.Enabled).ToArray();
             if (!next.SequenceEqual(available)) { available = next; Rebuild(); }
             Mode.Text = s.Fault != null ? "제한 적용 오류" : s.Stopped ? "부모가 사용을 중지했어요" : s.ClockHold ? "날짜와 시간 확인 필요" :
@@ -140,12 +143,26 @@ public partial class MainWindow : Window
     void ClearCovers() { var old = covers.ToArray(); covers.Clear(); foreach (var w in old) w.Close(); }
     void Lock(bool value)
     {
-        if (value == locked) return;
+        if (value == locked)
+        {
+            if (locked && IsVisible)
+            {
+                if (WindowState != WindowState.Maximized) WindowState = WindowState.Maximized;
+                foreach (var cover in covers)
+                    if (cover.WindowState == WindowState.Minimized) cover.WindowState = WindowState.Normal;
+                if (!IsActive) Activate();
+            }
+            return;
+        }
         locked = value; WindowState = WindowState.Normal;
         WindowStyle = value ? WindowStyle.None : WindowStyle.SingleBorderWindow;
         ResizeMode = value ? ResizeMode.NoResize : ResizeMode.CanResize;
         Topmost = value;
-        if (value) { WindowState = WindowState.Maximized; Cover(); Activate(); }
+        if (value)
+        {
+            WindowState = WindowState.Maximized;
+            if (IsVisible) { Cover(); Activate(); }
+        }
         else ClearCovers();
     }
     [StructLayout(LayoutKind.Sequential)]

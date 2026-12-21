@@ -12,7 +12,8 @@ public sealed record AuditEntry(DateTimeOffset At, AuditKind Kind, string? Actio
 public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> loadSites, TimeProvider clock)
 {
     private sealed record Credential(byte[] Salt, byte[] Digest, int Failures, long RetryMs);
-    private sealed record ActiveGrant(DateTimeOffset Deadline, Dictionary<string, string> Rules, bool Export);
+    private sealed record ActiveGrant(DateTimeOffset Deadline, Dictionary<string, string> Rules, bool Export,
+        DateTimeOffset? PausedAt = null);
 
     private static Credential? ReadCredential(Ledger ledger)
     {
@@ -105,7 +106,8 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
         }
 
         var sites = loadSites();
-        var active = Current(ledger, now, sites);
+        // A grant request comes from the verified active child session.
+        var active = Current(ledger, now, sites, false);
         if (request.Kind != GrantKind.Homework && active == null) return false;
         if (selecting)
         {
@@ -136,32 +138,38 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
             JsonSerializer.Serialize(active));
     }
 
-    private static ActiveGrant? Current(Ledger ledger, DateTimeOffset now, IReadOnlyList<SiteRule> sites)
+    private static ActiveGrant? Current(Ledger ledger, DateTimeOffset now, IReadOnlyList<SiteRule> sites, bool? parentConsole)
     {
         if (ledger.Scalar("SELECT value FROM settings WHERE key='homework'") is not string data) return null;
         var saved = JsonSerializer.Deserialize<ActiveGrant>(data) ?? throw new InvalidDataException();
         var retained = sites.Where(s => s.Enabled && saved.Rules.TryGetValue(s.Id, out var hash)
             && hash == Fingerprint(s)).ToArray();
-        if (saved.Deadline <= now || retained.Length == 0)
+        if (saved.Deadline <= (saved.PausedAt ?? now) || retained.Length == 0)
         {
             Save(ledger, null);
             return null;
         }
-        if (retained.Length == saved.Rules.Count) return saved;
-        var reduced = new ActiveGrant(saved.Deadline, retained.ToDictionary(s => s.Id, Fingerprint),
-            saved.Export && retained.Any(s => s.AllowExport));
-        Save(ledger, reduced);
-        return reduced;
+        // A status read or a transient console disconnect must not resume a paused grant.
+        var next = saved;
+        if (parentConsole == true && saved.PausedAt == null)
+            next = saved with { PausedAt = now };
+        else if (parentConsole == false && saved.PausedAt is { } paused)
+            next = saved with { Deadline = now + (saved.Deadline - paused), PausedAt = null };
+        if (retained.Length != saved.Rules.Count)
+            next = next with { Rules = retained.ToDictionary(s => s.Id, Fingerprint),
+                Export = saved.Export && retained.Any(s => s.AllowExport) };
+        if (next != saved) Save(ledger, next);
+        return next;
     }
 
-    public GrantStatus Status() => Ledger.Write<GrantStatus>(db, ledger =>
+    public GrantStatus Status(bool? parentConsole = null, DateTimeOffset? at = null) => Ledger.Write<GrantStatus>(db, ledger =>
     {
-        var now = clock.GetUtcNow();
+        var now = at ?? clock.GetUtcNow();
         var credential = ReadCredential(ledger);
         var extra = (long?)ledger.Scalar("SELECT seconds FROM extra_time WHERE day=$p0", Day(now)) ?? 0;
-        var current = Current(ledger, now, loadSites());
+        var current = Current(ledger, now, loadSites(), parentConsole);
         return new(credential != null, extra,
-            current == null ? null : new(current.Deadline, current.Rules.Keys.ToArray(), current.Export),
+            current == null ? null : new(current.Deadline, current.Rules.Keys.ToArray(), current.Export, current.PausedAt),
             credential != null && credential.RetryMs > now.ToUnixTimeMilliseconds()
                 ? DateTimeOffset.FromUnixTimeMilliseconds(credential.RetryMs) : null);
     });
