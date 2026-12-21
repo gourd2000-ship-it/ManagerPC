@@ -1,4 +1,4 @@
-# 2번 노트북 인수 기록지
+# 2번 노트북 인수 기록지 · Windows 11 Education
 
 **상태는 미실시이며 배포 승인 전이다.** 1번 PC가 통과한 후 새 암호와 별도 원장으로 설치한다. 승인 내역과 DB는 복사하지 않는다.
 
@@ -20,6 +20,10 @@
 | AT10 | 자녀 로그오프 중 정책 변경, 비상 복구, 두 기기 독립 운영 | 부모가 자녀 로그오프 중에도 HKLM 정책을 변경할 수 있다. 복구는 HKLM Chrome 정책과 정적 제한의 변경분만 원복한다. 부모 Brave·Edge 설정이 유지되고 두 PC의 암호·잔여량·승인·기록은 독립적이다. | 미실시 | — |
 
 ## 실기 점검
+
+- [ ] `check-pc.cmd`의 Edition, Architecture, TargetPlatform과 Windows 설정의 에디션·시스템 종류 대조
+- [ ] Mdm, DomainJoined, AppLockerGroupPolicy와 ChromeEnrollmentHint 기록. 기관 관리 여부와 정책 충돌 확인
+- [ ] 2번 PC에서 부모 등록 후 자녀 표준 계정 연결. 1번 PC 암호·설정·기록과 독립적인지 확인
 
 - [ ] A02 계정과 브라우저 분리, 기존 관리 정책 조사
 - [ ] A03 최초 백업, 시험 적용 후 두 번 복원하여 원본과 비교

@@ -1,4 +1,5 @@
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot\platform.ps1"
 $script:Product=Join-Path $env:ProgramFiles 'ManagerPC'
 $script:Recovery=Join-Path $Product 'Recovery'
 $script:BackupFile=Join-Path $Recovery 'baseline.xml'
@@ -76,9 +77,14 @@ function New-ChildRules {
     $xml+'</AppLockerPolicy>'
 }
 function Get-InstallAccounts {
+    param([switch]$AllowParentOnly)
     if(![Environment]::Is64BitProcess){throw 'Use 64-bit Windows PowerShell.'}
     $accounts=Import-Clixml -LiteralPath "$Product\accounts.xml"
-    if($accounts.Child -notmatch '^S-1-5-21-\d+-\d+-\d+-\d+$' -or $accounts.Child -eq $accounts.Parent){throw 'Invalid account configuration.'}
+    $sidPattern='^S-1-5-21-\d+-\d+-\d+-\d+$'
+    if($accounts.Parent -notmatch $sidPattern){throw 'Invalid parent configuration.'}
+    if(!$accounts.Child -and $accounts.ParentStore){
+        if(!$AllowParentOnly){throw 'Connect a child account from ManagerPC first.'}
+    }elseif($accounts.Child -notmatch $sidPattern -or $accounts.Child -eq $accounts.Parent){throw 'Invalid account configuration.'}
     $accounts
 }
 function Use-ChildHive {

@@ -55,6 +55,15 @@ public sealed class FamilySession
     {
         lock (gate) { Tick(active, true); grants.SetPassword(secret); Tick(active); }
     }
+    public bool RegisterParent(string secret)
+    {
+        lock (gate)
+        {
+            if (child.Length != 0 || grants.Status().Configured) return false;
+            Password(secret);
+            return true;
+        }
+    }
     public List<AuditEntry> Audit() => grants.Audit();
     public GrantResult Grant(GrantRequest request, string password)
     {

@@ -21,6 +21,14 @@ public partial class MainWindow : Window
     {
         this.client = client;
         InitializeComponent();
+        if (FamilyClient.Preview)
+        {
+            var area = SystemParameters.WorkArea;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Height = Math.Min(Height, area.Height);
+            Left = area.Right - Width - Math.Max(0, (area.Width - 1312) / 2);
+            Top = area.Top + Math.Max(0, (area.Height - Height) / 2);
+        }
         Form.IsEnabled = false;
         timer.Tick += async (_, _) => await RefreshAsync();
         Loaded += async (_, _) =>
@@ -75,7 +83,8 @@ public partial class MainWindow : Window
             var s = await client.Status();
             status = s;
             managed = s.Enforcing && !FamilyClient.Preview;
-            Connection.Text = FamilyClient.Preview ? "미리보기 · 시험용 암호만" : managed ? "서비스 연결됨" : "시험 모드";
+            Connection.Text = FamilyClient.Preview ? "미리보기 · 시험용 암호만" : managed ? "서비스 연결됨" : "관찰 모드";
+            Help.Text = managed ? "시간이 끝나면 앱이 닫힐 수 있으니 미리 저장하세요." : "현재는 앱과 브라우저를 제한하지 않습니다.";
             var next = s.Sites.Where(x => x.Enabled).ToArray();
             if (!next.SequenceEqual(available)) { available = next; Rebuild(); }
             Mode.Text = s.Fault != null ? "제한 적용 오류" : s.Stopped ? "부모가 사용을 중지했어요" : s.ClockHold ? "날짜와 시간 확인 필요" :

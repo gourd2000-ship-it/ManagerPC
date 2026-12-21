@@ -5,6 +5,7 @@
  <DockPanel Margin="26">
  <StackPanel DockPanel.Dock="Top">
  <DockPanel><Button DockPanel.Dock="Right" Content="새로 고침" Click="Reload"/>
+ <Button x:Name="ConnectChild" DockPanel.Dock="Right" Content="자녀 계정 연결" Click="Connect" Visibility="Collapsed"/>
  <StackPanel><TextBlock Text="MANAGER PC     /     부모 관리" Foreground="#186B60" FontWeight="Bold"/>
  <TextBlock x:Name="TitleLine" FontSize="23" FontWeight="Bold" Text="자녀 계정 확인 중"/></StackPanel></DockPanel>
  <Border Background="#143E40" CornerRadius="13" Padding="18,12" Margin="0,18,0,18">

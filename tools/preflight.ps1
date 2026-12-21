@@ -2,23 +2,31 @@
 param()
 
 $ErrorActionPreference = 'Stop'
-$systemInfo = Get-CimInstance -ClassName Win32_OperatingSystem
-$computerInfo = Get-CimInstance -ClassName Win32_ComputerSystem
-$adminSids = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop |
-    ForEach-Object { $_.SID.Value })
+. "$PSScriptRoot\platform.ps1"
+$platform = Get-ManagerPCPlatform
+$membershipKnown = $true
+try {
+    $adminSids = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop |
+        ForEach-Object { $_.SID.Value })
+} catch {
+    $membershipKnown = $false
+}
 $accounts = @(Get-LocalUser | ForEach-Object {
     [pscustomobject]@{
         Name = $_.Name
         Enabled = $_.Enabled
         Sid = $_.SID.Value
-        DirectAdministrator = $adminSids -contains $_.SID.Value
+        DirectAdministrator = if ($membershipKnown) { $adminSids -contains $_.SID.Value } else { $null }
     }
 })
-$chromePolicyPath = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
-$chromePolicyPresent = Test-Path -LiteralPath $chromePolicyPath
-$chromeManagedHint = (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Google\Chrome\Enrollment') -or
-    ($chromePolicyPresent -and $null -ne (Get-ItemProperty -LiteralPath $chromePolicyPath).CloudManagementEnrollmentToken)
 $identityService = Get-Service -Name AppIDSvc -ErrorAction SilentlyContinue
+$appLocker = 'Unknown'
+try {
+    [xml]$effective = Get-AppLockerPolicy -Effective -Xml -ErrorAction Stop
+    if ($effective.AppLockerPolicy) {
+        $appLocker = if ($effective.SelectNodes('//*[@Action]').Count) { 'RulesPresent' } else { 'NoRulesFound' }
+    }
+} catch { $appLocker = 'Unknown' }
 $browserPaths = @(
     "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
     "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
@@ -32,11 +40,17 @@ $browsers = @($browserPaths | Where-Object { Test-Path -LiteralPath $_ } |
     })
 
 [pscustomobject]@{
-    Windows = $systemInfo.Caption
-    Build = $systemInfo.BuildNumber
-    DomainJoined = $computerInfo.PartOfDomain
-    ChromeMachinePolicyPresent = $chromePolicyPresent
-    ChromeEnrollmentRegistryHint = $chromeManagedHint
+    Windows = $platform.Windows
+    Build = $platform.Build
+    Edition = $platform.Edition
+    Architecture = $platform.Architecture
+    TargetPlatform = $platform.TargetPlatform
+    DomainJoined = $platform.DomainJoined
+    Mdm = $platform.Mdm
+    AppLockerGroupPolicy = $appLocker
+    MembershipKnown = $membershipKnown
+    ChromeMachinePolicyPresent = $platform.ChromeMachinePolicyPresent
+    ChromeEnrollmentRegistryHint = $platform.ChromeEnrollmentRegistryHint
     AppIdService = [string]$identityService.Status
     Is64BitProcess = [Environment]::Is64BitProcess
     ManualChecks = @('chrome://management','chrome://policy','Parent Brave or Edge','Child standard user')

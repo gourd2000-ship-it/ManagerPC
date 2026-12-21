@@ -3,12 +3,16 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace ManagerPC.Admin;
 
 public partial class MainWindow : Window
 {
     private readonly FamilyClient client;
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool polling;
+    private int revision;
     private bool busy, stopped, first = true;
     private string? file;
     private sealed class Row(int index, DayPlan p)
@@ -27,11 +31,44 @@ public partial class MainWindow : Window
     {
         this.client = client;
         InitializeComponent();
-        Loaded += async (_, _) => await Run(RefreshAsync);
+        if (FamilyClient.Preview)
+        {
+            var area = SystemParameters.WorkArea;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Width = Math.Clamp(area.Width - 490, MinWidth, Width);
+            Height = Math.Min(Height, area.Height);
+            Left = area.Left + Math.Max(0, (area.Width - Width - 482) / 2);
+            Top = area.Top + Math.Max(0, (area.Height - Height) / 2);
+        }
+        Tabs.IsEnabled = Stop.IsEnabled = false;
+        Loaded += async (_, _) => { await Run(RefreshAsync); if (IsLoaded) timer.Start(); };
+        Closed += (_, _) => timer.Stop();
+        timer.Tick += async (_, _) =>
+        {
+            if (busy || polling || WindowState == WindowState.Minimized) return;
+            polling = true;
+            var start = revision;
+            try
+            {
+                var info = await client.Status();
+                if (start == revision) ShowStatus(info);
+            }
+            catch (Exception) { if (start == revision) Disconnected(); }
+            finally { polling = false; }
+        };
+    }
+    private void Disconnected()
+    {
+        Summary.Text = "서비스 연결 끊김";
+        Detail.Text = "연결을 다시 시도하고 있습니다. 서비스와 부모 계정을 확인하세요.";
+        Tabs.IsEnabled = Stop.IsEnabled = false;
+        Secret.Clear();
+        Repeat.Clear();
     }
     private async Task Run(Func<Task> work, string notice = "")
     {
         if (busy) return;
+        revision++;
         busy = true; IsEnabled = false;
         try { await work(); Notice.Text = notice; }
         catch (InvalidOperationException ex) { Notice.Text = ex.Message; }
@@ -40,29 +77,62 @@ public partial class MainWindow : Window
         catch (Exception) { Notice.Text = "서비스 연결이나 파일 접근 권한을 확인하세요. 변경 결과는 새로 고침으로 확인하세요."; }
         finally { IsEnabled = true; busy = false; }
     }
-    public async Task RefreshAsync()
+    public async Task RefreshAsync() => ShowStatus(await client.Status(), true);
+    private void ShowStatus(FamilyStatus info, bool reload = false)
     {
-        var info = await client.Status();
-        TitleLine.Text = info.Child;
+        var reconnect = !Tabs.IsEnabled;
+        Tabs.IsEnabled = Stop.IsEnabled = true;
+        var parentOnly = info.Child.Length == 0;
+        TitleLine.Text = parentOnly ? $"부모 관리자 · {Environment.UserName}" : info.Child;
+        ConnectChild.Visibility = parentOnly && info.Configured ? Visibility.Visible : Visibility.Collapsed;
+        Stop.Visibility = parentOnly ? Visibility.Collapsed : Visibility.Visible;
         Summary.Text = (info.Stopped ? "사용 중지" : info.ClockHold ? "시계 확인 필요" : info.Mode switch
         {
             OperatingMode.General => "일반 사용",
-            OperatingMode.Homework => "숙제 중",
+            OperatingMode.Homework => $"숙제 중 {info.UntilEnd / 60}분 {info.UntilEnd % 60}초 남음",
             _ => "승인 대기"
         })
             + $"    ·    오늘 남은 일반 시간 {info.Remaining / 60}분 {info.Remaining % 60}초";
         Detail.Text = info.Fault ?? (FamilyClient.Preview ? "미리보기 • 시험용 암호만 입력하세요. 종료하면 데이터가 사라집니다." :
-            info.Enforcing ? "사용 제한 적용 모드" : "시험 모드 • 앱과 브라우저를 제한하지 않습니다.");
+            info.Enforcing ? "사용 제한 적용 모드" : "관찰 모드 • 앱과 브라우저를 제한하지 않습니다.");
+        if (parentOnly)
+        {
+            Summary.Text = info.Configured ? "관리자 등록 완료" : "부모 앱 암호 등록 필요";
+            Detail.Text = info.Configured ? "자녀 계정이 아직 연결되지 않았습니다. 일정과 학습 사이트를 먼저 설정할 수 있습니다."
+                : "부모 암호 탭에서 앱 전용 암호를 저장하세요.";
+        }
+        else if (info.Fault == null && info.Mode == OperatingMode.Homework && info.Homework is { } homework)
+        {
+            var names = info.Sites.Where(s => homework.SiteIds.Contains(s.Id)).Select(s => s.Name);
+            Detail.Text += $"\n{homework.Deadline.ToOffset(TimeSpan.FromHours(9)):HH:mm} 종료 · {string.Join(", ", names)} · 내보내기 {(homework.Export ? "허용" : "차단")}";
+        }
         Stop.Content = (stopped = info.Stopped) ? "중지 해제" : "사용 중지";
         Clock.Visibility = info.ClockHold ? Visibility.Visible : Visibility.Collapsed;
-        Sites.ItemsSource = info.Sites;
+        if (reload || reconnect || first) Sites.ItemsSource = info.Sites;
         if (first || Plans.ItemsSource == null)
             Plans.ItemsSource = info.Week.Select((d, i) => new Row(i, d)).ToList();
         if (first && !info.Configured) Tabs.SelectedIndex = 3;
         first = false;
     }
     async Task Change(object cmd) { await client.Command(cmd); await RefreshAsync(); }
-    async void Reload(object sender, RoutedEventArgs e) => await Run(async () => { Plans.ItemsSource = null; await RefreshAsync(); });
+    async void Connect(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        var script = Path.Combine(RegisterParent.Product, "tools", "setup.ps1");
+        try
+        {
+            var code = await RegisterParent.Elevate(script, "-Action", "Connect", "-CallerSid");
+            if (code == 2) return;
+            if (code != 0) throw new InvalidOperationException("자녀 계정을 연결하지 못했습니다. 서비스 상태를 확인하세요.");
+            await RefreshAsync();
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { }
+    });
+    async void Reload(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        var info = await client.Status();
+        Plans.ItemsSource = null;
+        ShowStatus(info, true);
+    });
     async void Pause(object sender, RoutedEventArgs e)
     {
         if (!stopped && MessageBox.Show(this, "사용을 중지하면 숙제와 추가 시간이 취소됩니다. 계속할까요?", "사용 중지", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;

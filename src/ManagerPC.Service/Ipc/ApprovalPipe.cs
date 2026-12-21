@@ -94,6 +94,8 @@ public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool 
                 return JsonSerializer.Serialize(handler.Status(), Json);
             case { Action: "audit", Password: null, Request: null } when parent:
                 return JsonSerializer.Serialize(handler.Audit(), Json);
+            case { Action: "register", Password: string initial, Request: null } when parent && family != null:
+                return family.RegisterParent(initial) ? """{"result":"Updated"}""" : Denied;
             case { Action: "password", Password: string secret, Request: null } when parent:
                 if (family != null) family.Password(secret); else handler.SetPassword(secret);
                 return """{"result":"Updated"}""";

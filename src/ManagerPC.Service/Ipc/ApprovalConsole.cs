@@ -27,6 +27,7 @@ public static class ApprovalConsole
         {
             ["password"] => new(true, "password"),
             ["audit"] => new(true, "audit"),
+            ["parent-status"] => new(true, "status"),
             ["status"] => new(false, "status"),
             ["general", var minutes] => Grant(GrantKind.General, Minutes(minutes)),
             ["homework", var minutes, var sites] => Grant(GrantKind.Homework, Minutes(minutes), sites, export),

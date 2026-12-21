@@ -2,7 +2,7 @@
 [CmdletBinding(SupportsShouldProcess)]
 param()
 . "$PSScriptRoot\policy.ps1"
-$accounts=Get-InstallAccounts
+$accounts=Get-InstallAccounts -AllowParentOnly
 if(!$PSCmdlet.ShouldProcess($Product,'Disable ManagerPC and restore owned settings')){return}
 if(Get-Service -Name ManagerPC -ErrorAction SilentlyContinue){
     Set-Service -Name ManagerPC -StartupType Disabled

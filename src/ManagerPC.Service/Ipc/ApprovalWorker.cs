@@ -9,7 +9,8 @@ using ManagerPC.Service.Storage;
 namespace ManagerPC.Service.Ipc;
 
 [SupportedOSPlatform("windows")]
-public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier child, bool managed = false) : BackgroundService
+public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier? child, bool managed = false,
+    bool parentStore = false) : BackgroundService
 {
     public static void ValidateAccounts(SecurityIdentifier parent, SecurityIdentifier child)
     {
@@ -19,16 +20,25 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        ValidateAccounts(parent, child);
+        if (child != null) ValidateAccounts(parent, child);
+        else if (!parent.IsAccountSid() || !parentStore || managed)
+            throw new ArgumentException("Invalid parent registration.");
         using var identity = WindowsIdentity.GetCurrent();
         if (!identity.IsSystem) throw new UnauthorizedAccessException("LocalSystem service required.");
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "ManagerPC.Approval." + child.Value);
+            parentStore ? "ManagerPC.Parent." + parent.Value : "ManagerPC.Approval." + child!.Value);
         var db = ApprovalStorage.Open(path, identity.User!);
         var sitesPath = Path.Combine(path, "sites.json");
         if (!File.Exists(sitesPath)) new SiteStore(sitesPath).Replace(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sites.json")));
-        var family = new FamilySession(db, path, TimeProvider.System, child.Translate(typeof(NTAccount)).Value)
+        var family = new FamilySession(db, path, TimeProvider.System, child?.Translate(typeof(NTAccount)).Value ?? "")
         { Enforcing = managed, AwakeTicks = WindowsSession.AwakeTicks };
+        if (child == null)
+        {
+            var registration = new ApprovalPipe(ApprovalPipe.ParentName, parent, true, family.Handler,
+                WindowsSession.WTSGetActiveConsoleSessionId, family);
+            await registration.RunAsync(stoppingToken);
+            return;
+        }
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         using var windows = new WindowsSession();
         if (managed && !File.Exists(Path.Combine(AppContext.BaseDirectory, "..", "Recovery", "baseline.xml")))

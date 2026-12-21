@@ -2,13 +2,17 @@
 [CmdletBinding()]
 param([switch]$Managed)
 . "$PSScriptRoot\policy.ps1"
-$accounts=Get-InstallAccounts
+$accounts=Get-InstallAccounts -AllowParentOnly:(!$Managed)
 $mode='--approval-service'
 if($Managed){
+    Assert-LocalPolicyControl
     if(!(Test-Path -LiteralPath "$Recovery\Enabled.xml") -or !(Test-Path -LiteralPath $BackupFile)){throw 'Missing baseline.'}
     $mode='--managed-service'
 }
 $bin='"'+$Product+'\Service\ManagerPC.Service.exe" '+$mode+' '+$accounts.Parent+' '+$accounts.Child
+if(!$accounts.Child){
+    $bin='"'+$Product+'\Service\ManagerPC.Service.exe" --parent-service '+$accounts.Parent
+}elseif($accounts.ParentStore){$bin+=' --parent-store'}
 $sc="$env:SystemRoot\System32\sc.exe"
 if(Get-Service ManagerPC -ErrorAction SilentlyContinue){
     $existing=Get-CimInstance Win32_Service -Filter "Name='ManagerPC'"

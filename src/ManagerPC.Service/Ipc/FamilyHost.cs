@@ -32,6 +32,7 @@ public static class FamilyHost
             using var process = System.Diagnostics.Process.GetCurrentProcess();
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
             var listening = Listen(session, sid, sid, ".Preview." + sid.Value, () => (uint)process.SessionId, stop.Token);
+            if (listening.IsCompleted) { await listening; return; }
             Console.WriteLine("ManagerPC preview • temporary data only • use test passwords");
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             try

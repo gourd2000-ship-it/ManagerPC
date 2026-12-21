@@ -25,7 +25,10 @@ if (OperatingSystem.IsWindows() && args is ["--preview"])
     using var stop = new CancellationTokenSource();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
     if (Console.IsInputRedirected)
-        _ = Task.Run(async () => { if (await Console.In.ReadLineAsync() == "stop") stop.Cancel(); });
+        _ = Task.Run(async () =>
+        {
+            if (await Console.In.ReadLineAsync() is "stop" or null) await stop.CancelAsync();
+        });
     await FamilyHost.Preview(stop.Token);
     return;
 }
@@ -36,15 +39,18 @@ if (OperatingSystem.IsWindows() && args is ["--approval", .. var command])
     return;
 }
 
-if (OperatingSystem.IsWindows() && args is ["--approval-service" or "--managed-service", var parentSid, var childSid] &&
+if (OperatingSystem.IsWindows() &&
+    (args is ["--parent-service", _] or ["--approval-service" or "--managed-service", _, _]
+        or ["--approval-service" or "--managed-service", _, _, "--parent-store"]) &&
     WindowsServiceHelpers.IsWindowsService())
 {
-    var parent = new SecurityIdentifier(parentSid);
-    var child = new SecurityIdentifier(childSid);
-    ApprovalWorker.ValidateAccounts(parent, child);
+    var parent = new SecurityIdentifier(args[1]);
+    var child = args.Length == 2 ? null : new SecurityIdentifier(args[2]);
+    if (child != null) ApprovalWorker.ValidateAccounts(parent, child);
     var builder = Host.CreateApplicationBuilder();
     builder.Services.AddWindowsService(options => options.ServiceName = "ManagerPC");
-    builder.Services.AddSingleton<IHostedService>(new ApprovalWorker(parent, child, args[0] == "--managed-service"));
+    builder.Services.AddSingleton<IHostedService>(new ApprovalWorker(parent, child, args[0] == "--managed-service",
+        parentStore: args.Length != 3));
     await builder.Build().RunAsync();
     return;
 }

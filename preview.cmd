@@ -6,7 +6,4 @@ if not exist "Service\ManagerPC.Service.exe" (
   pause
   exit /b 1
 )
-start "ManagerPC preview" /min "Service\ManagerPC.Service.exe" --preview
-timeout /t 2 /nobreak >nul
-start "" "Admin\ManagerPC.Admin.exe" --preview
-start "" "Agent\ManagerPC.Agent.exe" --preview
+start "" "Admin\ManagerPC.Admin.exe" --preview --desktop
