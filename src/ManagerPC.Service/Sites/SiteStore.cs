@@ -38,7 +38,7 @@ public sealed class SiteStore(string path)
                 ?? throw new InvalidDataException("Missing site configuration.");
             for (int index = 0; index < config.Sites.Count; index++)
             {
-                var rule = config.Sites[index];
+                var rule = UpgradeLittleFox(config.Sites[index]);
                 var origins = rule.MicrophoneOrigins ?? [];
                 if (SiteRules.IsLittleFox(rule) && !origins.Any(o =>
                     string.Equals(o?.TrimEnd('/'), SiteRules.LittleFoxOrigin, StringComparison.OrdinalIgnoreCase)))
@@ -57,6 +57,22 @@ public sealed class SiteStore(string path)
         {
             throw new InvalidDataException("Invalid site configuration.", ex);
         }
+    }
+
+    // Only migrate the original preset. Keep parent-defined rules and toggles intact.
+    private static SiteRule UpgradeLittleFox(SiteRule rule)
+    {
+        const string oldOrigin = "https://www.littlefox.co.kr";
+        if (rule is not { Id: "fox", Revision: 1, Name: "리틀팍스", StartUrl: oldOrigin + "/",
+            AllowedUrls: [oldOrigin + "/"], MicrophoneOrigins: null or [] or [oldOrigin] })
+            return rule;
+
+        const string start = SiteRules.LittleFoxOrigin + "/";
+        return rule with
+        {
+            Revision = 2, Name = "리틀팍스 어학원", StartUrl = start,
+            AllowedUrls = [start], MicrophoneOrigins = [SiteRules.LittleFoxOrigin]
+        };
     }
 
     public SiteConfiguration Read() => Parse(File.ReadAllText(path));

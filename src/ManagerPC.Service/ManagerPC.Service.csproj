@@ -12,10 +12,12 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.10" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.10" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" />
+    <PackageReference Include="Microsoft.Security.Extensions" Version="1.4.0" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.50.3" />
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="ManagerPC.Tests" />
     <Compile Include="../TransitionTrace.cs" Link="TransitionTrace.cs" />
     <ProjectReference Include="..\ManagerPC.Core\ManagerPC.Core.csproj" />
   </ItemGroup>

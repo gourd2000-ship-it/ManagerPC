@@ -36,6 +36,8 @@ public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool 
         public required string Action { get; init; }
         public string? Password { get; init; }
         public GrantRequest? Request { get; init; }
+        public int? Period { get; init; }
+        public FocusSample? Sample { get; init; }
     }
 
     [DllImport("kernel32.dll")]
@@ -77,6 +79,9 @@ public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool 
             switch (command)
             {
                 case { Action: "schedule", Days: { } days }: family.Schedule(days); break;
+                case { Action: "reporting", Enabled: bool enabled }: family.SetReporting(enabled); break;
+                case { Action: "clearActivity" }: family.ClearActivity(); break;
+                case { Action: "report", Period: int period }: return JsonSerializer.Serialize(family.Report(period), Json);
                 case { Action: "stop", Enabled: bool stop }: family.Stop(stop); break;
                 case { Action: "timeLimit", Enabled: bool limit }: family.SetTimeLimit(limit); break;
                 case { Action: "homeworkLimit", Enabled: bool homeworkLimit }: family.SetHomeworkLimit(homeworkLimit); break;
@@ -92,6 +97,9 @@ public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool 
         }
         switch (command)
         {
+            case { Action: "focus", Sample: { } sample } when !parent && family != null:
+                family.Focus(sample);
+                return """{"result":"Updated"}""";
             case { Action: "status", Password: null, Request: null }:
                 if (family != null) return JsonSerializer.Serialize(family.Snapshot(), Json);
                 return JsonSerializer.Serialize(handler.Status(), Json);

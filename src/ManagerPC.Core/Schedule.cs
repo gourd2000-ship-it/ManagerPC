@@ -29,4 +29,8 @@ public sealed record FamilyStatus(OperatingMode Mode, long Remaining, long Until
     // The worker retries this policy while the UI remains locked during a fault.
     [System.Text.Json.Serialization.JsonIgnore]
     public OperatingMode TargetMode { get; init; }
+    public bool Reporting { get; init; }
+    public bool SampleFocus { get; init; }
+    public bool ReportingError { get; init; }
+    public bool TimerPaused { get; init; }
 }

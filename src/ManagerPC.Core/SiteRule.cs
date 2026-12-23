@@ -12,7 +12,7 @@ public sealed record SiteRule(
 
 public static class SiteRules
 {
-    public const string LittleFoxOrigin = "https://www.littlefox.co.kr";
+    public const string LittleFoxOrigin = "https://school.littlefox.co.kr";
     public static bool IsLittleFox(SiteRule site) =>
         Uri.TryCreate(site.StartUrl, UriKind.Absolute, out var uri) &&
         uri.GetLeftPart(UriPartial.Authority).Equals(LittleFoxOrigin, StringComparison.OrdinalIgnoreCase);

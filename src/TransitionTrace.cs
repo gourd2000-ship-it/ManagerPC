@@ -62,6 +62,8 @@ internal sealed class TransitionTrace(int eventId)
                 $"hr={cause.HResult:X8} native={native} calls={string.Join(">", frames)}";
             if (cause.Data["app"] is string name)
                 key += " app=" + new string(Path.GetFileName(name).Where(c => !char.IsControl(c)).Take(96).ToArray());
+            if (cause.Data["operation"] is string operation)
+                key += " operation=" + operation;
             if (lastError == key && DateTime.UtcNow < nextError) return;
             Write(key);
             lastError = key;

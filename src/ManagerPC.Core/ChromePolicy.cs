@@ -40,6 +40,9 @@ public sealed record ChromePolicy(OperatingMode Mode, Dictionary<string, object>
             ["ExtensionInstallBlocklist"] = ["*"],
             ["URLBlocklist"] = ["*"],
             ["URLAllowlist"] = rules.AllowedUrls.Select(Filter).ToArray(),
+            // Homework opens named windows, sometimes before submitting the lesson form.
+            ["PopupsAllowedForUrls"] = mode == OperatingMode.Homework && chosen.Any(SiteRules.IsLittleFox)
+                ? [SiteRules.LittleFoxOrigin + ":443"] : [],
             ["RestoreOnStartupURLs"] = rules.StartUrls.ToArray(),
             ["AudioCaptureAllowedUrls"] = rules.MicrophoneOrigins.Select(u => new Uri(u).GetLeftPart(UriPartial.Authority)).ToArray()
         });

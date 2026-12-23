@@ -42,6 +42,8 @@ public sealed class FamilyClient(bool parent, string suffix, SecurityIdentifier 
     }
     public async Task Command(object message) => await Send(message);
     public async Task<FamilyStatus> Status() => (await Send(new { action = "status" })).Deserialize<FamilyStatus>(Web)!;
+    public async Task<ActivityReport> Report(int period) =>
+        (await Send(new { action = "report", period })).Deserialize<ActivityReport>(Web)!;
     public async Task<History[]> Audit() => (await Send(new { action = "audit" })).Deserialize<History[]>(Web)!;
     public async Task<string> SiteFile() => (await Send(new { action = "sites" })).GetProperty("json").GetString()!;
 }

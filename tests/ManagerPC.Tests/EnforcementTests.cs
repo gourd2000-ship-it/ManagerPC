@@ -23,9 +23,53 @@ public class EnforcementTests
         Assert.Equal(downloads, p.Values["DownloadRestrictions"]);
         Assert.Equal(count, p.Lists["RestoreOnStartupURLs"].Length);
         Assert.Equal(audio, p.Lists["AudioCaptureAllowedUrls"].Length);
+        Assert.Empty(p.Lists["PopupsAllowedForUrls"]);
         Assert.Equal(["*"], p.Lists["URLBlocklist"]);
         Assert.All(p.Lists["URLAllowlist"], u => Assert.StartsWith("https://.", u));
     }
+    [Fact]
+    public void LittleFoxHomeworkAllowsSchoolPopupsAndMicrophoneOnlyWhenSelected()
+    {
+        var config = new SiteStore(Path.Combine(AppContext.BaseDirectory, "sites.json")).Read();
+        var sites = config.Sites.Select(s => s with { Enabled = true }).ToArray();
+        var policy = ChromePolicy.Probe(sites, "fox", false);
+        Assert.Equal(["*"], policy.Lists["URLBlocklist"]);
+        Assert.Equal(["https://.school.littlefox.co.kr:443/"], policy.Lists["URLAllowlist"]);
+        Assert.Equal(["https://school.littlefox.co.kr/"], policy.Lists["RestoreOnStartupURLs"]);
+        Assert.Equal(["https://school.littlefox.co.kr"], policy.Lists["AudioCaptureAllowedUrls"]);
+        Assert.Equal(["https://school.littlefox.co.kr:443"], policy.Lists["PopupsAllowedForUrls"]);
+        var both = ChromePolicy.Probe(sites, "fox,canva", false);
+        Assert.Equal(policy.Lists["PopupsAllowedForUrls"], both.Lists["PopupsAllowedForUrls"]);
+        Assert.Empty(ChromePolicy.Build(OperatingMode.General, sites, null).Lists["PopupsAllowedForUrls"]);
+        var canva = ChromePolicy.Probe(sites, "canva", false);
+        Assert.Equal(["https://.www.canva.com:443/"], canva.Lists["URLAllowlist"]);
+        Assert.Empty(canva.Lists["AudioCaptureAllowedUrls"]);
+        Assert.Empty(canva.Lists["PopupsAllowedForUrls"]);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void OriginalLittleFoxPresetMovesToSchoolAndKeepsParentChoices(bool enabled, bool export)
+    {
+        const string old = "https://www.littlefox.co.kr";
+        var original = new SiteRule("fox", "리틀팍스", old + "/", enabled, export, [old + "/"], enabled ? [old] : []);
+        static SiteRule Read(SiteRule rule) => SiteStore.Parse(System.Text.Json.JsonSerializer.Serialize(
+            new SiteConfiguration(1, [rule]), System.Text.Json.JsonSerializerOptions.Web)).Sites.Single();
+
+        var site = Read(original);
+        Assert.Equal("리틀팍스 어학원", site.Name);
+        Assert.Equal(2, site.Revision);
+        Assert.Equal(enabled, site.Enabled);
+        Assert.Equal(export, site.AllowExport);
+        Assert.Equal("https://school.littlefox.co.kr/", site.StartUrl);
+        Assert.Equal([site.StartUrl], site.AllowedUrls);
+        Assert.Equal(["https://school.littlefox.co.kr"], site.MicrophoneOrigins);
+        var custom = Read(original with { AllowedUrls = [old + "/", "https://custom.example/"] });
+        Assert.Equal(original.StartUrl, custom.StartUrl);
+        Assert.Contains("https://custom.example/", custom.AllowedUrls);
+    }
+
     [Fact]
     public void ReconcilePreservesOtherSettingsAndRemovesObsoleteIndices()
     {

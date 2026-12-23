@@ -66,7 +66,9 @@ public class WindowsTests
         try
         {
             var admin = new Admin.MainWindow(new FamilyClient(true, suffix, me.User!));
-            var agent = new Agent.MainWindow(new FamilyClient(false, suffix, me.User!));
+            int locks = 0;
+            var agent = new Agent.MainWindow(new FamilyClient(false, suffix, me.User!), () => ++locks > 1);
+            var pause = (Button)agent.FindName("PauseButton");
             await admin.RefreshAsync();
             ((PasswordBox)admin.FindName("Secret")).Password = "test-only";
             ((PasswordBox)admin.FindName("Repeat")).Password = "test-only";
@@ -77,11 +79,20 @@ public class WindowsTests
             Assert.Equal("시간 제한 끄기", ((Button)admin.FindName("TimeLimit")).Content);
             await agent.RefreshAsync();
             Assert.True(agent.Topmost);
+            Assert.Equal(Visibility.Collapsed, pause.Visibility);
             Assert.Equal(WindowStyle.None, agent.WindowStyle);
             ((ComboBox)agent.FindName("Minutes")).Text = "10";
             ((PasswordBox)agent.FindName("Secret")).Password = "test-only";
             await agent.SubmitAsync();
             Assert.Equal(600, family.Snapshot().ExtraSeconds);
+            family.Tick(true, parentConsole: false);
+            await agent.RefreshAsync();
+            Capture(agent, "pause-general");
+            family.Tick(false, parentConsole: false);
+            Assert.Equal(Visibility.Visible, pause.Visibility);
+            pause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(1, locks);
+            Assert.Contains("잠그지 못했어요", ((TextBlock)agent.FindName("Message")).Text);
             Assert.False(agent.Topmost);
             Assert.Equal(WindowStyle.SingleBorderWindow, agent.WindowStyle);
             family.Toggle("canva", true);
@@ -94,7 +105,45 @@ public class WindowsTests
             var plans = (DataGrid)admin.FindName("Plans");
             Assert.All(plans.Columns, c => Assert.True(c.ActualWidth >= 100));
             Assert.Equal(7, plans.Items.Count);
+            family.SetReporting(true);
+            await admin.RefreshAsync();
+            ((TabItem)admin.FindName("Dashboard")).IsSelected = true;
+            await admin.LoadReportAsync();
+            Assert.Equal("기록 끄기", ((Button)admin.FindName("ToggleLog")).Content);
+            Assert.Equal("0건", ((TextBlock)admin.FindName("AllowedCount")).Text);
+            Capture(admin, "dashboard-empty");
+            using (var connection = db.Open())
+            using (var cmd = connection.CreateCommand())
+            {
+                var now = DateTimeOffset.UtcNow;
+                cmd.CommandText = """
+                    INSERT INTO activity(day,started,app,host,duration_ms,reason) VALUES
+                        ($day,$at,'chrome.exe','example.org',243000,'general'),
+                        ($day,$at,'mspaint.exe',NULL,147000,'general'),
+                        ($day,$at,'game.exe',NULL,0,'limit');
+                    """;
+                cmd.Parameters.AddWithValue("$day", DailyBudget.KoreaDate(now).ToString("O"));
+                cmd.Parameters.AddWithValue("$at", now.ToString("O"));
+                cmd.ExecuteNonQuery();
+            }
+            await admin.LoadReportAsync();
+            Assert.Equal("00:06:30", ((TextBlock)admin.FindName("ActivityTime")).Text);
+            Assert.Equal("1건", ((TextBlock)admin.FindName("BlockCount")).Text);
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            Capture(admin, "dashboard");
+            var breakdown = (ListBox)admin.FindName("Breakdown");
+            breakdown.SelectedIndex = 1;
+            Assert.Single(((DataGrid)admin.FindName("MetricsGrid")).Items.Cast<object>());
+            breakdown.SelectedIndex = 3;
+            Assert.Equal(3, ((DataGrid)admin.FindName("ActivityGrid")).Items.Count);
+            Capture(admin, "dashboard-history");
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            Capture(admin, "dashboard-history");
+            breakdown.SelectedIndex = 4;
+            Assert.Single(((DataGrid)admin.FindName("ActivityGrid")).Items.Cast<object>());
+            ((TabControl)admin.FindName("Tabs")).SelectedIndex = 0;
             await agent.RefreshAsync();
+            Assert.Equal(Visibility.Visible, ((TextBlock)agent.FindName("Recording")).Visibility);
             var kind = (ComboBox)agent.FindName("Kind");
             kind.SelectedIndex = 1;
             var choices = ((Panel)agent.FindName("Choices")).Children.OfType<CheckBox>().ToArray();
@@ -109,6 +158,16 @@ public class WindowsTests
             Capture(agent, "approval");
             await agent.SubmitAsync();
             Assert.False(family.Snapshot().Homework!.Export);
+            Capture(agent, "pause-homework");
+            Assert.Equal(Visibility.Visible, pause.Visibility);
+            pause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(2, locks);
+            family.Tick(false, parentConsole: false);
+            await agent.RefreshAsync();
+            Assert.Contains("일시정지", ((TextBlock)agent.FindName("Mode")).Text);
+            family.Tick(true, parentConsole: false);
+            await agent.RefreshAsync();
+            Assert.Equal("숙제 시간", ((TextBlock)agent.FindName("Mode")).Text);
             Assert.False(((ComboBoxItem)kind.Items[1]).IsEnabled);
             var end = family.Snapshot().Homework!.Deadline;
             kind.SelectedIndex = (int)GrantKind.Extend;

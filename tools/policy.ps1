@@ -5,7 +5,7 @@ $script:Recovery=Join-Path $Product 'Recovery'
 $script:BackupFile=Join-Path $Recovery 'baseline.xml'
 $script:ChromeKey='SOFTWARE\Policies\Google\Chrome'
 $script:ChromeValues=@('IncognitoModeAvailability','BrowserGuestModeEnabled','BrowserAddPersonEnabled','BrowserSignin','DeveloperToolsAvailability','BackgroundModeEnabled','DnsOverHttpsMode','RestoreOnStartup','AudioCaptureAllowed','DownloadRestrictions')
-$script:ChromeLists=@('ExtensionInstallBlocklist','URLBlocklist','URLAllowlist','RestoreOnStartupURLs','AudioCaptureAllowedUrls')
+$script:ChromeLists=@('ExtensionInstallBlocklist','URLBlocklist','URLAllowlist','RestoreOnStartupURLs','AudioCaptureAllowedUrls','PopupsAllowedForUrls')
 $script:ChildValues=@{
     'Software\Microsoft\Windows\CurrentVersion\Policies\System'=@{DisableTaskMgr=1}
     'Software\Policies\Microsoft\Windows\Explorer'=@{DisableSearchBoxSuggestions=1}

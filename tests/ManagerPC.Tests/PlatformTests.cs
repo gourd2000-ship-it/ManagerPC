@@ -3,12 +3,74 @@ using System.Runtime.Versioning;
 using System.Security.Principal;
 using ManagerPC.Service.Windows;
 using ManagerPC.Core;
+using Microsoft.Security.Extensions;
 using Microsoft.Win32;
 namespace ManagerPC.Tests;
 
 [SupportedOSPlatform("windows")]
 public class PlatformTests
 {
+    [Fact]
+    public void DisplayClockExcludesStandbyWorkEvenWithoutPollingOrWithDuplicateNotifications()
+    {
+        long awake = 50;
+        var display = new DisplayClock(() => awake);
+        Assert.Equal(50, display.Ticks());
+        awake += 7;
+        display.Set(false);
+        awake += 500;
+        display.Set(false);
+        Assert.False(display.On);
+        Assert.Equal(57, display.Ticks());
+        awake += 250;
+        display.Set(true);
+        display.Set(true);
+        awake += 3;
+        Assert.True(display.On);
+        Assert.Equal(60, display.Ticks());
+    }
+
+    [Theory]
+    [InlineData("STSESS.EXE")]
+    [InlineData(@"Nz32\StSess32.exe")]
+    public void SessionHelperIsNotAllowedByFileNameAlone(string relativePath)
+    {
+        var root = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var install = Path.Combine(root, @"AhnLab\Safe Transaction");
+        Assert.True(SafeTransaction.IsInstallPath(Path.Combine(install, relativePath)));
+        Assert.False(SafeTransaction.IsInstallPath(Path.Combine(install, "Other.exe")));
+        Assert.False(SafeTransaction.IsInstallPath(Path.Combine(install, "StSess32.exe")));
+        Assert.False(SafeTransaction.IsInstallPath(Path.Combine(install, "Nz32", "StSess.exe")));
+        Assert.False(SafeTransaction.IsInstallPath(Path.Combine(install, "MUpdate2", relativePath)));
+        Assert.False(SafeTransaction.IsInstallPath(Path.Combine(Path.GetTempPath(), @"AhnLab\Safe Transaction", relativePath)));
+        foreach (var mode in new[] { OperatingMode.Waiting, OperatingMode.Homework })
+        {
+            Assert.True(AppDecision.Restrict(Path.GetFileName(relativePath), true, mode));
+            Assert.True(AppDecision.Restrict("game.exe", true, mode));
+        }
+    }
+
+    [Theory]
+    [InlineData(SignatureState.SignedAndTrusted, SignatureKind.Embedded, "AhnLab, Inc.", true)]
+    [InlineData(SignatureState.SignedAndTrusted, SignatureKind.Embedded, "Other, Inc.", false)]
+    [InlineData(SignatureState.SignedAndNotTrusted, SignatureKind.Embedded, "AhnLab, Inc.", false)]
+    [InlineData(SignatureState.Invalid, SignatureKind.Embedded, "AhnLab, Inc.", false)]
+    [InlineData(SignatureState.Unsigned, SignatureKind.None, null, false)]
+    public void OnlyTrustedAhnLabSignatureQualifies(SignatureState state, SignatureKind kind, string? publisher, bool expected)
+        => Assert.Equal(expected, SafeTransaction.TrustedSigner(state, kind, publisher));
+
+    [Fact]
+    public void PinnedHandleDistinguishesExitedProcessesFromLiveOnes()
+    {
+        using var current = Process.GetCurrentProcess();
+        Assert.False(WindowsEnforcement.Exited(current.SafeHandle));
+        using var finished = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c exit 0")
+            { UseShellExecute = false, CreateNoWindow = true })!;
+        var handle = finished.SafeHandle;
+        Assert.True(finished.WaitForExit(5000));
+        Assert.True(WindowsEnforcement.Exited(handle));
+    }
+
     [Fact]
     public void WtsReadOnlySnapshotIdentifiesTestProcess()
     {
@@ -23,6 +85,28 @@ public class PlatformTests
         Assert.False(session.Active(null));
     }
 
+    [Fact]
+    public void SwitchingHomeworkRemovesSchoolPopupPermissionFromRegistry()
+    {
+        var path = @"Software\ManagerPC-tests-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(path);
+            var writer = new ChromeStore(key);
+            var sites = new Service.Sites.SiteStore(Path.Combine(AppContext.BaseDirectory, "sites.json"))
+                .Read().Sites.Select(site => site with { Enabled = true }).ToArray();
+            var fox = ChromePolicy.Probe(sites, "fox", false);
+            writer.Write(fox.Diff(writer.Read()));
+            Assert.Equal("https://school.littlefox.co.kr:443", writer.Read()["PopupsAllowedForUrls/1"]);
+            Assert.Empty(fox.Diff(writer.Read()));
+
+            var canva = ChromePolicy.Probe(sites, "canva", false);
+            writer.Write(canva.Diff(writer.Read()));
+            Assert.False(writer.Read().ContainsKey("PopupsAllowedForUrls/1"));
+            Assert.Empty(canva.Diff(writer.Read()));
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(path, false); }
+    }
     [Fact]
     public void RegistryCodecRoundTripInTemporaryCurrentUserKey()
     {

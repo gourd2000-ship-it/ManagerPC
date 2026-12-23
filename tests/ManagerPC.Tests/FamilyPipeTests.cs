@@ -32,6 +32,18 @@ public class FamilyPipeTests
             Assert.True((await child.Status()).TimeLimitOnly);
             await parent.Command(new { action = "schedule", days = Week.Uniform(15, 0, 1440) });
             Assert.Equal(900, (await child.Status()).Remaining);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => child.Report(1));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "reporting", enabled = true }));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "clearActivity" }));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => parent.Report(99));
+            await parent.Command(new { action = "reporting", enabled = true });
+            family.Tick(true);
+            family.ChildProcesses(new Dictionary<int, string> { [7] = "msedge.exe" });
+            await child.Command(new { action = "focus", sample = new FocusSample(7, "example.org") });
+            Assert.Equal("example.org", Assert.Single((await parent.Report(7)).Hosts).Name);
+            await parent.Command(new { action = "clearActivity" });
+            Assert.Empty((await parent.Report(1)).Apps);
+            family.Tick(false);
             await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "stop", enabled = true }));
             await parent.Command(new { action = "import", json = SessionFlowTests.Sites });
             await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "exportCapability", site = "art", enabled = false }));

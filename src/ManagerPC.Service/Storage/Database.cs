@@ -37,6 +37,10 @@ public sealed class Database(string filePath)
             PRAGMA journal_mode = WAL;
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS daily_usage (date TEXT PRIMARY KEY, used_seconds INTEGER NOT NULL CHECK (used_seconds >= 0));
+            CREATE TABLE IF NOT EXISTS activity (
+                id INTEGER PRIMARY KEY, day TEXT NOT NULL, started TEXT NOT NULL, app TEXT NOT NULL,
+                host TEXT, duration_ms INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS activity_day ON activity(day, id);
             CREATE TABLE IF NOT EXISTS approvals (request_id TEXT PRIMARY KEY, kind TEXT NOT NULL, expires_utc TEXT);
             CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, occurred_utc TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS credentials (

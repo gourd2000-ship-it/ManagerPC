@@ -83,6 +83,10 @@ public partial class MainWindow : Window
         var reconnect = !Tabs.IsEnabled;
         Tabs.IsEnabled = Stop.IsEnabled = true;
         var parentOnly = info.Child.Length == 0;
+        Dashboard.IsEnabled = !parentOnly && info.Configured;
+        reporting = info.Reporting;
+        ToggleLog.Content = reporting ? "기록 끄기" : "기록 켜기";
+        if (info.ReportingError) Notice.Text = "활동 기록을 저장하지 못했습니다. 디스크 공간을 확인한 뒤 기록을 다시 켜세요.";
         timeLimit = info.TimeLimitOnly;
         homeworkLimit = info.HomeworkLimit;
         HomeworkControls.Visibility = info.CanChangeHomeworkLimit && !FamilyClient.Preview ? Visibility.Visible : Visibility.Collapsed;
@@ -97,7 +101,7 @@ public partial class MainWindow : Window
         Stop.Visibility = parentOnly ? Visibility.Collapsed : Visibility.Visible;
         Summary.Text = (info.Stopped ? "사용 중지" : info.ClockHold ? "시계 확인 필요" : info.Mode switch
         {
-            OperatingMode.General => "일반 사용",
+            OperatingMode.General => info.TimerPaused ? "일반 시간 일시정지" : "일반 사용",
             OperatingMode.Homework => $"{(info.Homework?.PausedAt != null ? "숙제 일시정지" : "숙제 중")} {info.UntilEnd / 60}분 {info.UntilEnd % 60}초 남음",
             _ => "승인 대기"
         })
@@ -117,7 +121,7 @@ public partial class MainWindow : Window
         else if (info.Fault == null && info.Mode == OperatingMode.Homework && info.Homework is { } homework)
         {
             var names = info.Sites.Where(s => homework.SiteIds.Contains(s.Id)).Select(s => s.Name);
-            var end = homework.PausedAt != null ? "자녀 계정으로 돌아가면 재개" :
+            var end = homework.PausedAt != null ? "자녀 화면을 다시 사용하면 재개" :
                 $"{homework.Deadline.ToOffset(TimeSpan.FromHours(9)):HH:mm} 종료";
             Detail.Text += $"\n{end} · {string.Join(", ", names)} · 내보내기 {(homework.Export ? "허용" : "차단")}";
         }
@@ -147,6 +151,7 @@ public partial class MainWindow : Window
         var info = await client.Status();
         Plans.ItemsSource = null;
         ShowStatus(info, true);
+        if (Dashboard.IsSelected) await LoadReportAsync();
     });
     async void ChangeTimeLimit(object sender, RoutedEventArgs e)
     {

@@ -15,6 +15,9 @@ public sealed class FamilySession
     private readonly string child;
     private readonly SiteStore file;
     private readonly GrantHandler grants;
+    private readonly ActivityLog activity;
+    private bool reportingError;
+    private IReadOnlyDictionary<int, string> processes = new Dictionary<int, string>();
     internal GrantHandler Handler => grants;
     private DayPlan[] week;
     private SiteConfiguration rules;
@@ -33,6 +36,7 @@ public sealed class FamilySession
     public FamilySession(Database db, string folder, TimeProvider clock, string child = "시험 계정", bool defaultHomeworkLimit = false)
     {
         this.db = db; this.clock = clock; this.child = child;
+        activity = new(db);
         file = new(Path.Combine(folder, "sites.json"));
         var saved = Ledger.Write(db, l =>
         {
@@ -66,12 +70,46 @@ public sealed class FamilySession
     {
         lock (gate)
         {
-            if (child.Length != 0 || grants.Status().Configured) return false;
+            if (child.Length != 0 || grants.Configured) return false;
             Password(secret);
             return true;
         }
     }
     public List<AuditEntry> Audit() => grants.Audit();
+    public void SetReporting(bool enabled)
+    {
+        lock (gate)
+        {
+            if (child.Length == 0 || !grants.Configured) throw new UnauthorizedAccessException();
+            activity.Enable(enabled);
+            reportingError = false;
+        }
+    }
+    public void ClearActivity() { lock (gate) activity.Clear(); }
+    public ActivityReport Report(int period)
+    {
+        lock (gate) return activity.Read(DailyBudget.KoreaDate(clock.GetUtcNow()), period);
+    }
+    internal void ChildProcesses(IReadOnlyDictionary<int, string> apps) { lock (gate) processes = apps; }
+    private void Record(Action write)
+    {
+        // Reporting failures must never interrupt the usage clock or close applications.
+        try { write(); }
+        catch (Microsoft.Data.Sqlite.SqliteException) { reportingError = true; }
+    }
+    public void Focus(FocusSample sample)
+    {
+        lock (gate)
+        {
+            if (!activity.Enabled || !active || previous?.SampleFocus != true || Fault != null) return;
+            var app = processes.GetValueOrDefault(sample.Pid);
+            Record(() => activity.Focus(clock.GetUtcNow(), app, sample.Host));
+        }
+    }
+    internal void Blocked(string app, string reason)
+    {
+        lock (gate) Record(() => activity.Block(clock.GetUtcNow(), app, reason));
+    }
     public GrantResult Grant(GrantRequest request, string password)
     {
         lock (gate)
@@ -111,7 +149,7 @@ public sealed class FamilySession
     {
         lock (gate)
         {
-            if (!allowed || !grants.Status().Configured) throw new UnauthorizedAccessException();
+            if (!allowed || !grants.Configured) throw new UnauthorizedAccessException();
             if (current == enabled) return;
             Ledger.Write(db, l =>
             {
@@ -191,15 +229,30 @@ public sealed class FamilySession
             {
                 hold = true; Set("hold", "1");
             }
-            if (AwakeTicks != null && initialized) elapsed = TimeSpan.FromTicks(Math.Clamp(awake - lastAwake, 0, Math.Max(0, elapsed.Ticks)));
+            var sleep = TimeSpan.Zero;
+            if (AwakeTicks != null && initialized)
+            {
+                var visible = TimeSpan.FromTicks(Math.Clamp(awake - lastAwake, 0, Math.Max(0, elapsed.Ticks)));
+                // Ignore normal clock resolution differences. Only compensate a running assignment.
+                if (!hold && previous?.Homework is { PausedAt: null } && elapsed - visible > TimeSpan.FromMilliseconds(100))
+                    sleep = elapsed - visible;
+                elapsed = visible;
+            }
+            // Only the session monitor can confirm a locked child or an unlocked return.
+            // Reads (including a status request racing resume) preserve the current pause.
+            bool? pause = Fault != null || parentConsole == true ? true :
+                parentConsole == false ? !isActive : null;
+            var g = grants.Status(pause, now, sleep);
             var charge = initialized && active && previous?.Mode == OperatingMode.General && !hold;
             // A sleep interval may span midnight. Split the awake interval only once.
             var beforeBoundary = rollover ? TimeSpan.FromDays(1) - lastUtc.ToOffset(TimeSpan.FromHours(9)).TimeOfDay : elapsed;
             var beforeTicks = Math.Min(elapsed.Ticks, beforeBoundary.Ticks);
+            long chargedTicks = 0;
             if (charge)
             {
                 var allowed = TimeSpan.FromSeconds(previous!.UntilEnd);
-                pendingTicks += Math.Max(0, Math.Min(beforeTicks, allowed.Ticks));
+                chargedTicks = Math.Max(0, Math.Min(beforeTicks, allowed.Ticks));
+                pendingTicks += chargedTicks;
             }
             if (rollover)
             {
@@ -210,14 +263,12 @@ public sealed class FamilySession
                     var sinceMidnight = now.ToOffset(TimeSpan.FromHours(9)).TimeOfDay;
                     if (current.Contains(0))
                     {
-                        var left = DailyBudget.RemainingSeconds(current.Minutes * 60, grants.Status().ExtraSeconds, db.GetUsage(date));
+                        var left = DailyBudget.RemainingSeconds(current.Minutes * 60, g.ExtraSeconds, db.GetUsage(date));
                         pendingTicks = Math.Min(Math.Min(sinceMidnight.Ticks, Math.Max(0, elapsed.Ticks - beforeTicks)),
                             TimeSpan.FromSeconds(Math.Min(left, current.SecondsLeft(0))).Ticks);
                     }
                 }
             }
-            // Keep the saved time until enforcement succeeds and the child console is active again.
-            var g = grants.Status(Fault != null ? true : parentConsole, now);
             var homeworkNow = g.Homework?.PausedAt ?? now;
             var today = week[(int)date.DayOfWeek];
             var used = db.GetUsage(date) + pendingTicks / TimeSpan.TicksPerSecond;
@@ -236,11 +287,17 @@ public sealed class FamilySession
                 Persist(date, now, false);
             active = isActive; lastAwake = awake; lastStamp = stamp; lastUtc = now; initialized = true;
             var timed = CanChangeTimeLimit && timeLimit && g.Configured;
+            var sample = activity.Enabled && active && mode == OperatingMode.General;
+            Record(() => activity.Advance(now, date, chargedTicks, sample && !flush));
             return previous = new(mode, remaining, end, g.Homework, stopped, hold, g.Configured, g.RetryAt,
                 rules.Sites.Select(s => new SiteChoice(s.Id, s.Name, s.Enabled, s.AllowExport,
                     SiteRules.IsLittleFox(s) ? "항상 허용" : s.MicrophoneOrigins.Count > 0 ? "지정 주소" : "—")).ToArray(),
                 week.ToArray(), child, Enforcing || timed, Fault, g.ExtraSeconds, timed, CanChangeTimeLimit,
-                CanChangeHomeworkLimit && homeworkLimit && g.Configured, CanChangeHomeworkLimit) { TargetMode = target };
+                CanChangeHomeworkLimit && homeworkLimit && g.Configured, CanChangeHomeworkLimit)
+                {
+                    TargetMode = target, Reporting = activity.Enabled, SampleFocus = sample, ReportingError = reportingError,
+                    TimerPaused = mode == OperatingMode.General ? !active : g.Homework?.PausedAt != null
+                };
         }
     }
     private void Persist(DateOnly date, DateTimeOffset now, bool endOfDay)

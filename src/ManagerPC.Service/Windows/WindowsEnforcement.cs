@@ -12,6 +12,7 @@ namespace ManagerPC.Service.Windows;
 internal sealed class WindowsEnforcement(SecurityIdentifier child)
 {
     public int? Session { get; set; }
+    private readonly SafeTransaction safeTransaction = new();
     static readonly string WindowsRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
     static readonly string Agent = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Agent", "ManagerPC.Agent.exe"));
     static readonly string Chrome = new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
@@ -26,6 +27,11 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
     static extern bool QueryFullProcessImageName(SafeProcessHandle process, int flags, [Out] char[] path, ref int size);
     [DllImport("kernel32.dll")]
     static extern bool GetProcessInformation(SafeProcessHandle process, int info, out uint level, int size);
+    [DllImport("kernel32.dll")]
+    static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint code);
+
+    internal static bool Exited(SafeProcessHandle process) =>
+        !process.IsInvalid && GetExitCodeProcess(process, out var code) && code != 259; // STILL_ACTIVE
 
     static bool ProtectedProcess(SafeProcessHandle process)
     {
@@ -72,16 +78,19 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
         try { return Image(handle); }
         catch (Win32Exception) { return null; }
     }
-    public void Monitor(OperatingMode? restriction, bool requireAgent = true)
+    public void Monitor(OperatingMode? restriction, bool requireAgent = true,
+        Action<IReadOnlyDictionary<int, string>>? snapshot = null, Action<string>? onBlocked = null)
     {
         if (Session == null) return;
         var children = Children();
+        snapshot?.Invoke(children.Where(p => p.Session == Session).ToDictionary(p => p.Id, p => p.Name));
         if (Session is int id && requireAgent && !children.Any(p => p.Session == id &&
             p.Name.Equals("ManagerPC.Agent.exe", StringComparison.OrdinalIgnoreCase) &&
             Agent.Equals(Image(p.Id), StringComparison.OrdinalIgnoreCase)))
             SessionLauncher.Start(child, id, Agent, restriction.HasValue ? "--managed" : "");
         if (restriction == null) return;
         Exception? failure = null;
+        HashSet<string> closed = new(StringComparer.OrdinalIgnoreCase);
         foreach (var process in children)
         {
             if (process.Session != Session) continue;
@@ -96,40 +105,57 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
                     restricted = AppDecision.CanClose(path, WindowsRoot);
             }
             if (!restricted) continue;
-            try { Close(process); }
-            catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException)
+            try
             {
-                ex.Data["app"] = process.Name;
-                failure ??= ex;
+                if (Close(process) && onBlocked != null && closed.Add(process.Name)) onBlocked(process.Name);
             }
+            catch (IOException ex) { failure ??= ex; }
         }
-        if (failure != null) throw new IOException("Child app could not be closed.", failure);
+        if (failure != null) throw failure;
     }
-    private void Close(WindowsSession.Entry entry)
+    private bool Close(WindowsSession.Entry entry)
     {
         // Pin the handle and recheck both the token and the session before acting on a sampled PID.
+        var operation = "open";
+        using var handle = OpenProcess(QueryLimitedInformation, false, entry.Id);
         try
         {
             // MainModule reads process memory and Process.SafeHandle requests full access.
             // Neither is needed to identify a Windows component or a protected process.
-            using var handle = OpenProcess(QueryLimitedInformation, false, entry.Id);
             if (handle.IsInvalid) throw new Win32Exception();
-            if (ProtectedProcess(handle)) return;
+            if (ProtectedProcess(handle) || Exited(handle)) return false;
+            operation = "image";
             var image = Image(handle);
             if (!AppDecision.CanClose(image, WindowsRoot) ||
-                !Path.GetFileName(image).Equals(entry.Name, StringComparison.OrdinalIgnoreCase)) return;
+                !Path.GetFileName(image).Equals(entry.Name, StringComparison.OrdinalIgnoreCase)) return false;
+            operation = "signature";
+            if (safeTransaction.IsVerified(image, entry.Id, handle)) return false;
+            operation = "session";
             using var p = Process.GetProcessById(entry.Id);
-            if (p.SessionId != entry.Session || p.HasExited) return;
+            if (p.SessionId != entry.Session || p.HasExited) return false;
+            operation = "token";
             if (!OpenProcessToken(handle, 8, out var token)) throw new Win32Exception();
             using (token) using (var owner = new WindowsIdentity(token.DangerousGetHandle()))
-                if (owner.User != child) return;
-            if (p.CloseMainWindow() && p.WaitForExit(800)) return;
-            if (!p.HasExited) p.Kill(false);
+                if (owner.User != child) return false;
+            operation = "close-window";
+            if (p.CloseMainWindow() && p.WaitForExit(800)) return true;
+            operation = "kill";
+            if (p.HasExited) return false;
+            p.Kill(false);
+            operation = "wait";
             if (!p.WaitForExit(1000)) throw new IOException("Exit timeout.");
+            return true;
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or ExternalException
+            or IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
         {
-            if (Children().Any(p => p.Id == entry.Id && p.Session == entry.Session && p.Name == entry.Name)) throw;
+            // WTS can still list a just-exited process while its handles are being released.
+            if (Exited(handle) || !Children().Any(p => p.Id == entry.Id && p.Session == entry.Session && p.Name == entry.Name))
+                return false;
+            var cause = ex.GetBaseException();
+            cause.Data["app"] = entry.Name;
+            cause.Data["operation"] = operation;
+            throw new IOException("Child app could not be closed.", ex);
         }
     }
 }

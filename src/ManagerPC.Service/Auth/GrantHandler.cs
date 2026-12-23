@@ -15,6 +15,9 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
     private sealed record ActiveGrant(DateTimeOffset Deadline, Dictionary<string, string> Rules, bool Export,
         DateTimeOffset? PausedAt = null);
 
+    // Configuration checks must not expire an assignment before the session settles a sleep interval.
+    public bool Configured => Ledger.Write(db, l => l.Scalar("SELECT 1 FROM credentials WHERE id=1") != null);
+
     private static Credential? ReadCredential(Ledger ledger)
     {
         using var command = ledger.Command("SELECT salt,digest,failures,retry_ms FROM credentials WHERE id=1");
@@ -140,10 +143,15 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
             JsonSerializer.Serialize(active));
     }
 
-    private static ActiveGrant? Current(Ledger ledger, DateTimeOffset now, IReadOnlyList<SiteRule> sites, bool? parentConsole)
+    private static ActiveGrant? Current(Ledger ledger, DateTimeOffset now, IReadOnlyList<SiteRule> sites,
+        bool? pause, TimeSpan sleep = default)
     {
         if (ledger.Scalar("SELECT value FROM settings WHERE key='homework'") is not string data) return null;
-        var saved = JsonSerializer.Deserialize<ActiveGrant>(data) ?? throw new InvalidDataException();
+        var original = JsonSerializer.Deserialize<ActiveGrant>(data) ?? throw new InvalidDataException();
+        // Account for a suspend that spanned the original deadline before testing for expiry.
+        // A grant already frozen at PausedAt will account for the same time when it resumes.
+        var saved = original.PausedAt == null && sleep > TimeSpan.Zero
+            ? original with { Deadline = original.Deadline + sleep } : original;
         var retained = sites.Where(s => s.Enabled && saved.Rules.TryGetValue(s.Id, out var hash)
             && hash == Fingerprint(s)).ToArray();
         if (saved.Deadline <= (saved.PausedAt ?? now) || retained.Length == 0)
@@ -153,23 +161,23 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
         }
         // A status read or a transient console disconnect must not resume a paused grant.
         var next = saved;
-        if (parentConsole == true && saved.PausedAt == null)
+        if (pause == true && saved.PausedAt == null)
             next = saved with { PausedAt = now };
-        else if (parentConsole == false && saved.PausedAt is { } paused)
+        else if (pause == false && saved.PausedAt is { } paused)
             next = saved with { Deadline = now + (saved.Deadline - paused), PausedAt = null };
         if (retained.Length != saved.Rules.Count)
             next = next with { Rules = retained.ToDictionary(s => s.Id, Fingerprint),
                 Export = saved.Export && retained.Any(s => s.AllowExport) };
-        if (next != saved) Save(ledger, next);
+        if (next != original) Save(ledger, next);
         return next;
     }
 
-    public GrantStatus Status(bool? parentConsole = null, DateTimeOffset? at = null) => Ledger.Write<GrantStatus>(db, ledger =>
+    public GrantStatus Status(bool? parentConsole = null, DateTimeOffset? at = null, TimeSpan sleep = default) => Ledger.Write<GrantStatus>(db, ledger =>
     {
         var now = at ?? clock.GetUtcNow();
         var credential = ReadCredential(ledger);
         var extra = (long?)ledger.Scalar("SELECT seconds FROM extra_time WHERE day=$p0", Day(now)) ?? 0;
-        var current = Current(ledger, now, loadSites(), parentConsole);
+        var current = Current(ledger, now, loadSites(), parentConsole, sleep);
         return new(credential != null, extra,
             current == null ? null : new(current.Deadline, current.Rules.Keys.ToArray(), current.Export, current.PausedAt),
             credential != null && credential.RetryMs > now.ToUnixTimeMilliseconds()

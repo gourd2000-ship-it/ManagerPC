@@ -14,13 +14,17 @@ public partial class MainWindow : Window
     readonly Warnings warnings = new();
     readonly TransitionTrace trace = new(4102);
     SiteChoice[] available = [];
-    bool refreshing, sending, managed, locked;
+    bool refreshing, sending, managed, locked, sampling;
     readonly List<Window> covers = new();
     FamilyStatus? status;
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool LockWorkStation();
+    readonly Func<bool> lockSession;
     public MainWindow() : this(FamilyClient.Local(false)) { }
-    public MainWindow(FamilyClient client)
+    public MainWindow(FamilyClient client, Func<bool>? lockSession = null)
     {
         this.client = client;
+        this.lockSession = lockSession ?? LockWorkStation;
         InitializeComponent();
         if (FamilyClient.Preview)
         {
@@ -45,6 +49,14 @@ public partial class MainWindow : Window
         Closing += (_, e) => { if (locked) e.Cancel = true; };
         Closed += (_, _) => { timer.Stop(); ClearCovers(); Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplayChanged; };
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplayChanged;
+    }
+    void PauseAndLock(object sender, RoutedEventArgs e)
+    {
+        if (FamilyClient.Preview || status is not { Mode: OperatingMode.General or OperatingMode.Homework } || sending) return;
+        Secret.Clear();
+        // The service stops billing only after Windows confirms the lock. No client-provided pause flag.
+        Message.Foreground = Brushes.DarkRed;
+        Message.Text = lockSession() ? "" : "화면을 잠그지 못했어요. Windows 키와 L을 함께 눌러 잠가 주세요.";
     }
     void SelectKind(object sender, SelectionChangedEventArgs e)
     {
@@ -96,6 +108,20 @@ public partial class MainWindow : Window
         Empty.Visibility = available.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateExport();
     }
+    // Accessibility providers can be slow. Keep them off the UI and enforcement polling path.
+    private async Task SampleAsync()
+    {
+        if (sampling) return;
+        sampling = true;
+        try
+        {
+            var sample = await Task.Run(ForegroundActivity.Capture);
+            if (status?.SampleFocus == true && IsLoaded)
+                await client.Command(new { action = "focus", sample });
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.GetType().Name); }
+        finally { sampling = false; }
+    }
     public async Task RefreshAsync()
     {
         if (refreshing) return;
@@ -107,6 +133,10 @@ public partial class MainWindow : Window
             stage = "render-status";
             var prior = status;
             status = s;
+            PauseButton.Visibility = !FamilyClient.Preview && s.Mode is OperatingMode.General or OperatingMode.Homework
+                ? Visibility.Visible : Visibility.Collapsed;
+            Recording.Visibility = s.Reporting ? Visibility.Visible : Visibility.Collapsed;
+            if (s.SampleFocus && !FamilyClient.Preview && IsLoaded) _ = SampleAsync();
             var studying = s.HomeworkLimit && s.Homework != null && !FamilyClient.Preview;
             managed = (s.Enforcing || studying) && !FamilyClient.Preview;
             Connection.Text = FamilyClient.Preview ? "미리보기 · 시험용 암호만" :
@@ -122,16 +152,22 @@ public partial class MainWindow : Window
             var next = s.Sites.Where(x => x.Enabled).ToArray();
             if (!next.SequenceEqual(available)) { available = next; Rebuild(); }
             Mode.Text = s.Fault != null ? "제한 적용 오류" : s.Stopped ? "부모가 사용을 중지했어요" : s.ClockHold ? "날짜와 시간 확인 필요" :
-                s.Mode switch { OperatingMode.General => "일반 사용", OperatingMode.Homework => "숙제 시간", _ => "승인 대기" };
+                s.Mode switch
+                {
+                    OperatingMode.General => s.TimerPaused ? "일반 시간 일시정지" : "일반 사용",
+                    OperatingMode.Homework => s.TimerPaused ? "숙제 일시정지" : "숙제 시간",
+                    _ => "승인 대기"
+                };
             TimeLeft.Text = s.Mode == OperatingMode.Waiting ? "—" : $"{s.UntilEnd / 3600:00}:{s.UntilEnd / 60 % 60:00}:{s.UntilEnd % 60:00}";
             Description.Text = s.Fault ?? (!s.Configured ? "부모 계정에서 앱 암호를 등록하세요." :
                 s.Mode == OperatingMode.Homework && s.Homework != null ?
-                $"{s.Homework.Deadline.ToOffset(TimeSpan.FromHours(9)):HH:mm} 종료  ·  " + string.Join(", ", available.Where(x => s.Homework.SiteIds.Contains(x.Id)).Select(x => x.Name))
+                (s.TimerPaused ? "잠금을 풀면 재개  ·  " : $"{s.Homework.Deadline.ToOffset(TimeSpan.FromHours(9)):HH:mm} 종료  ·  ") +
+                string.Join(", ", available.Where(x => s.Homework.SiteIds.Contains(x.Id)).Select(x => x.Name))
                 : $"오늘 남은 일반 시간 {s.Remaining / 60}분 {s.Remaining % 60}초");
-            var alert = warnings.Update(s.UntilEnd);
+            var alert = s.TimerPaused ? null : warnings.Update(s.UntilEnd);
             if (alert.HasValue && managed) { System.Media.SystemSounds.Exclamation.Play(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
             Warning.Text = s.RetryAt != null ? $"암호 입력 대기 중 · {Math.Max(0, Math.Ceiling((s.RetryAt.Value - DateTimeOffset.UtcNow).TotalSeconds))}초" :
-                s.UntilEnd is > 0 and <= 10 ? $"{s.UntilEnd}초 뒤 종료됩니다." : s.UntilEnd is > 0 and <= 300 ? "작업을 저장하세요. 곧 시간이 끝나요." : "";
+                s.TimerPaused ? "" : s.UntilEnd is > 0 and <= 10 ? $"{s.UntilEnd}초 뒤 종료됩니다." : s.UntilEnd is > 0 and <= 300 ? "작업을 저장하세요. 곧 시간이 끝나요." : "";
             Form.IsEnabled = s.Configured && !s.Stopped && !s.ClockHold && (s.Fault == null || s.Homework != null);
             for (int i = 0; i < Kind.Items.Count; i++)
                 ((ComboBoxItem)Kind.Items[i]).IsEnabled = (s.Fault == null || i == (int)GrantKind.Cancel) &&
@@ -149,7 +185,8 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             if (trace.Enabled) trace.Error($"{stage} wasLocked={locked} lockRequested={managed}", ex);
-            status = null; Form.IsEnabled = false; Connection.Text = "연결 끊김"; Mode.Text = "서비스를 확인해 주세요.";
+            status = null; PauseButton.Visibility = Visibility.Collapsed;
+            Form.IsEnabled = false; Connection.Text = "연결 끊김"; Mode.Text = "서비스를 확인해 주세요.";
             Description.Text = "연결을 다시 시도하고 있어요."; TimeLeft.Text = "—"; Warning.Text = "";
             Lock(managed);
         }
@@ -160,7 +197,7 @@ public partial class MainWindow : Window
     {
         if (sending || !Form.IsEnabled || !Submit.IsEnabled) return;
         Message.Foreground = Brushes.DarkRed;
-        sending = true; Submit.IsEnabled = false;
+        sending = true; Submit.IsEnabled = PauseButton.IsEnabled = false;
         try
         {
             var kind = (GrantKind)Kind.SelectedIndex;
@@ -179,7 +216,7 @@ public partial class MainWindow : Window
         }
         catch (InvalidOperationException ex) { Message.Text = ex.Message; }
         catch (Exception) { Message.Text = "연결을 확인한 뒤 남은 시간을 확인하세요."; }
-        finally { Secret.Clear(); await RefreshAsync(); sending = false; UpdateAction(); }
+        finally { Secret.Clear(); await RefreshAsync(); sending = false; PauseButton.IsEnabled = true; UpdateAction(); }
     }
     void DisplayChanged(object? sender, EventArgs args) => Dispatcher.InvokeAsync(() => { if (locked) Cover(); });
     void ClearCovers() { var old = covers.ToArray(); covers.Clear(); foreach (var w in old) w.Close(); }

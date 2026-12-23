@@ -10,9 +10,15 @@
  </DockPanel>
  <Border Background="#123E41" CornerRadius="18" Padding="20,16">
  <StackPanel>
- <TextBlock x:Name="Mode" Text="사용 시간 확인 중" FontWeight="SemiBold" FontSize="17" Foreground="#A9E9D4"/>
+ <DockPanel>
+ <Button DockPanel.Dock="Right" x:Name="PauseButton" Click="PauseAndLock" Content="일시정지 · 잠금" Visibility="Collapsed"
+         Padding="12,6" Margin="6,0,0,0" ToolTip="Windows 화면을 잠가요. 자녀 계정의 잠금을 풀면 시간이 다시 흘러요."/>
+ <TextBlock x:Name="Mode" Text="사용 시간 확인 중" VerticalAlignment="Center" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="17" Foreground="#A9E9D4"/>
+ </DockPanel>
  <TextBlock x:Name="TimeLeft" Text="—" FontFamily="Segoe UI" FontSize="48" FontWeight="SemiBold" Foreground="White"/>
  <TextBlock x:Name="Description" Foreground="#D5E9E6" TextWrapping="Wrap"/>
+ <TextBlock x:Name="Recording" Visibility="Collapsed" Foreground="#A9E9D4" Margin="0,6,0,0" TextWrapping="Wrap"
+    Text="부모님이 일반 시간에 사용한 앱, 사용 시간과 사이트 도메인, 앱 차단 내역을 확인할 수 있어요."/>
  <TextBlock x:Name="Warning" Foreground="#FFE398" FontWeight="Bold" TextWrapping="Wrap"/>
  </StackPanel></Border>
  <Border Background="White" Padding="20" Margin="0,14,0,0" CornerRadius="14">

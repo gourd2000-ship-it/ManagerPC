@@ -29,9 +29,10 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
         var db = ApprovalStorage.Open(path, identity.User!);
         var sitesPath = Path.Combine(path, "sites.json");
         if (!File.Exists(sitesPath)) new SiteStore(sitesPath).Replace(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sites.json")));
+        using var windows = child == null ? null : new WindowsSession();
         var family = new FamilySession(db, path, TimeProvider.System, child?.Translate(typeof(NTAccount)).Value ?? "", managed)
         {
-            Enforcing = managed, AwakeTicks = WindowsSession.AwakeTicks,
+            Enforcing = managed, AwakeTicks = windows == null ? null : windows.DisplayAwakeTicks,
             AllowTimeLimit = child != null && !managed && WindowsSession.UnmanagedDevice()
         };
         if (child == null)
@@ -42,7 +43,6 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
             return;
         }
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-        using var windows = new WindowsSession();
         if (managed && !File.Exists(Path.Combine(AppContext.BaseDirectory, "..", "Recovery", "baseline.xml")))
             throw new InvalidOperationException("Policy backup missing.");
         var platform = new WindowsEnforcement(child);
@@ -63,7 +63,7 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
                     var (target, parentActive) = WindowsSession.ConsoleUser(child, parent);
                     platform.Session = target;
                     stage = "tick";
-                    var active = windows.Active(target);
+                    var active = windows!.Active(target);
                     var state = family.Tick(active, parentConsole: parentActive);
                     // Retry the real assignment after a policy error, even while the UI is held in Waiting.
                     bool study = state.HomeworkLimit && state.TargetMode == OperatingMode.Homework;
@@ -74,7 +74,11 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
                         trace.State(state, $"service session={target} parent={parentActive} active={active} restriction={restriction?.ToString() ?? "none"}",
                             heartbeat: target.HasValue);
                     stage = "monitor";
-                    platform.Monitor(restriction);
+                    var reason = state.Stopped ? "stop" : state.ClockHold ? "clock" :
+                        restriction == OperatingMode.General ? "policy" : state.Remaining == 0 ? "limit" : "schedule";
+                    platform.Monitor(restriction,
+                        snapshot: state.SampleFocus ? family.ChildProcesses : null,
+                        onBlocked: state.Reporting && state.Homework == null ? app => family.Blocked(app, reason) : null);
                     var sites = family.Sites;
                     // Switching to the parent suspends the assignment without restarting the child's browser.
                     if (target.HasValue || !study)

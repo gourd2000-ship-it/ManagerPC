@@ -6,6 +6,29 @@ using Microsoft.Win32.SafeHandles;
 
 namespace ManagerPC.Service.Windows;
 
+// Modern Standby may run background work while the display is off. Track display transitions
+// even when the service timer never gets a chance to poll between screen-off and screen-on.
+internal sealed class DisplayClock(Func<long> readAwake)
+{
+    private readonly object gate = new();
+    private long? offAt;
+    private long excluded;
+    public bool On { get { lock (gate) return !offAt.HasValue; } }
+    public void Set(bool on)
+    {
+        lock (gate)
+        {
+            if (!on) offAt ??= readAwake();
+            else if (offAt is long start)
+            {
+                excluded += Math.Max(0, readAwake() - start);
+                offAt = null;
+            }
+        }
+    }
+    public long Ticks() { lock (gate) return (offAt ?? readAwake()) - excluded; }
+}
+
 [SupportedOSPlatform("windows")]
 public sealed class WindowsSession : IDisposable
 {
@@ -91,8 +114,10 @@ public sealed class WindowsSession : IDisposable
     [DllImport("Powrprof.dll")] static extern uint PowerSettingUnregisterNotification(nint registration);
     readonly Notify callback;
     readonly nint display, lid;
-    volatile bool screenOn = true, lidClosed;
-    public bool Active(int? child) => Charge(child != null, child.HasValue && Unlocked(child.Value), screenOn, lidClosed);
+    readonly DisplayClock displayClock = new(AwakeTicks);
+    volatile bool lidClosed;
+    public long DisplayAwakeTicks() => displayClock.Ticks();
+    public bool Active(int? child) => Charge(child != null, child.HasValue && Unlocked(child.Value), displayClock.On, lidClosed);
     public WindowsSession()
     {
         callback = (_, kind, pointer) =>
@@ -101,7 +126,11 @@ public sealed class WindowsSession : IDisposable
             {
                 var setting = Marshal.PtrToStructure<Guid>(pointer);
                 int value = Marshal.ReadInt32(pointer, 20);
-                if (setting == Display) screenOn = value != 0;
+                if (setting == Display)
+                {
+                    try { displayClock.Set(value != 0); }
+                    catch (Win32Exception) { return 1; }
+                }
                 if (setting == Lid) lidClosed = value == 0;
             }
             return 0;

@@ -199,6 +199,78 @@ public class SessionFlowTests : IDisposable
         Assert.Null(Open().Tick(true).Homework);
     }
     [Fact]
+    public void LockedGeneralPreservesBudgetAndCannotExtendSchedule()
+    {
+        session.Schedule(Week.Uniform(10, 0, 1440));
+        session.Tick(true, parentConsole: false);
+        Advance(7);
+        var locked = session.Tick(false, parentConsole: false);
+        Assert.True(locked.TimerPaused);
+        Assert.Equal(593, locked.Remaining);
+        Advance(12);
+        Assert.Equal(593, session.Snapshot().Remaining);
+        var resumed = session.Tick(true, parentConsole: false);
+        Assert.False(resumed.TimerPaused);
+        Assert.Equal(11, resumed.UntilEnd);
+        Advance(2);
+        Assert.Equal(591, session.Tick(false, parentConsole: false).Remaining);
+        Advance(9);
+        session.Schedule(Week.Uniform(10, 60, 1440));
+        Assert.Equal(OperatingMode.Waiting, session.Tick(true, parentConsole: false).Mode);
+        session.Schedule(Week.Uniform(10, 0, 1440));
+        session.Stop(true);
+        Assert.Equal(OperatingMode.Waiting, session.Tick(true, parentConsole: false).Mode);
+    }
+
+    [Fact]
+    public void LockedHomeworkSurvivesSleepAndParentSwitchWithNoDoubleCredit()
+    {
+        long awake = 0;
+        var local = new FamilySession(db, folder.FullName, clock) { AwakeTicks = () => awake };
+        local.Import(Sites);
+        local.Tick(true, parentConsole: false);
+        local.Grant(new(Guid.NewGuid(), GrantKind.Homework, 1, ["art"], true), "test");
+        Advance(7); awake += TimeSpan.FromSeconds(7).Ticks;
+        var locked = local.Tick(false, parentConsole: false);
+        Assert.True(locked.TimerPaused);
+        Assert.Equal(53, locked.UntilEnd);
+        Advance(1800);
+        Assert.Equal(53, local.Snapshot().UntilEnd);
+        Assert.Equal(53, local.Tick(false, parentConsole: true).UntilEnd);
+        Advance(30); awake += TimeSpan.FromSeconds(30).Ticks;
+        Assert.True(local.Tick(false, parentConsole: false).TimerPaused);
+        var resumed = local.Tick(true, parentConsole: false);
+        Assert.False(resumed.TimerPaused);
+        Assert.Equal(53, resumed.UntilEnd);
+        Assert.Equal(60, resumed.Remaining);
+        Assert.True(resumed.Homework!.Export);
+        Advance(53); awake += TimeSpan.FromSeconds(53).Ticks;
+        Assert.Equal(OperatingMode.General, local.Tick(true, parentConsole: false).Mode);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SleepAcrossDeadlineAndMidnightIsSettledBeforeHomeworkExpiry(bool wakeUnlocked)
+    {
+        long awake = 0;
+        var local = new FamilySession(db, folder.FullName, clock) { AwakeTicks = () => awake };
+        local.Import(Sites);
+        local.Tick(true, parentConsole: false);
+        local.Grant(new(Guid.NewGuid(), GrantKind.Homework, 1, ["art"], false), "test");
+        Advance(1800); awake += TimeSpan.FromSeconds(4).Ticks;
+        var wake = local.Tick(wakeUnlocked, parentConsole: false);
+        Assert.False(wake.ClockHold);
+        Assert.Equal(OperatingMode.Homework, wake.Mode);
+        Assert.Equal(!wakeUnlocked, wake.TimerPaused);
+        Assert.Equal(56, wake.UntilEnd);
+        Assert.Equal(56, local.Snapshot().UntilEnd);
+        Advance(10); awake += TimeSpan.FromSeconds(10).Ticks;
+        Assert.Equal(wakeUnlocked ? 46 : 56, local.Tick(true, parentConsole: false).UntilEnd);
+        Assert.Equal(60, local.Snapshot().Remaining);
+    }
+
+    [Fact]
     public void SuspendAndResumeDoNotSpendTheSleepInterval()
     {
         Advance(30);
@@ -251,6 +323,90 @@ public class SessionFlowTests : IDisposable
         view.Tick(false, true);
         Assert.Equal(1, db.GetUsage(before) + db.GetUsage(clock.Day));
     }
+
+    [Fact]
+    public void ForegroundIntervalsFollowTheChildClockAndKeepOnlyHostNames()
+    {
+        session.ChildProcesses(new Dictionary<int, string> { [1] = "Chrome.EXE", [2] = "Paint.exe" });
+        Assert.False(session.Tick(true).SampleFocus);
+        session.Focus(new(1, "disabled.test"));
+        session.SetReporting(true);
+        Assert.True(session.Tick(true).SampleFocus);
+        session.Focus(new(1, "https://School.test/lesson?secret=true"));
+        Advance(2);
+        session.Tick(true);
+        session.Focus(new(1, "school.test/page"));
+        Advance(1);
+        session.Tick(true);
+        session.Focus(new(2, "untrusted.test"));
+        Advance(1);
+        session.Tick(false);
+        session.Focus(new(1, "inactive.test"));
+        Advance(5);
+        session.Tick(true);
+        session.Focus(new(999, "unknown.test"));
+        Advance(1);
+        session.Tick(true);
+        session.Blocked("Game.exe", "policy");
+        var report = session.Report(1);
+        Assert.Equal(2, report.Allowed);
+        Assert.Equal(1, report.Blocked);
+        Assert.Equal("game.exe", Assert.Single(report.Blocks).App);
+        Assert.Equal(4000, Assert.Single(report.Days).Milliseconds);
+        Assert.Equal(new ActivityTotal("school.test", 3000, 1), Assert.Single(report.Hosts));
+        Assert.Equal(new ActivityTotal("chrome.exe", 3000, 1), report.Apps[0]);
+        Assert.Equal(new ActivityTotal("paint.exe", 1000, 1), report.Apps[1]);
+        Assert.Equal(3, report.Recent.Length);
+        Assert.True(Open().Snapshot().Reporting);
+        session.SetReporting(false);
+        session.Blocked("hidden.exe", "limit");
+        Assert.Single(session.Report(7).Blocks);
+        session.ClearActivity();
+        Assert.Empty(session.Report(30).Recent);
+        Assert.False(Open().Snapshot().Reporting);
+        Assert.Equal(55, session.Snapshot().Remaining);
+    }
+
+    [Fact]
+    public void ActivityBreaksAtMidnightAndDoesNotContinueIntoHomeworkOrAfterLostSamples()
+    {
+        session.SetReporting(true);
+        session.ChildProcesses(new Dictionary<int, string> { [1] = "brave.exe" });
+        Advance(29);
+        session.Tick(true);
+        session.Focus(new(1, "last.test"));
+        Advance(2);
+        session.Tick(true);
+        Assert.Empty(session.Report(1).Recent);
+        Assert.Equal(1000, Assert.Single(session.Report(7).Days).Milliseconds);
+        session.Focus(new(1, "today.test"));
+        Advance(1);
+        session.Tick(true);
+        Advance(10);
+        session.Tick(true);
+        Assert.Equal(1000, Assert.Single(session.Report(1).Days).Milliseconds);
+        session.Import(Sites);
+        session.Grant(new(Guid.NewGuid(), GrantKind.Homework, 2, ["art"], false), "test");
+        Assert.False(session.Tick(true).SampleFocus);
+        session.Focus(new(1, "excluded.test"));
+        Assert.Single(session.Report(1).Hosts);
+        Advance(31 * 86400);
+        session.Tick(false);
+        using var connection = db.Open();
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM activity";
+        Assert.Equal(0L, cmd.ExecuteScalar());
+    }
+
+    [Theory]
+    [InlineData("https://foo.test/path?q=secret#fragment", "foo.test")]
+    [InlineData("www.Example.com:443/abc", "www.example.com")]
+    [InlineData("https://a:b@foo.test", null)]
+    [InlineData("chrome://settings", null)]
+    [InlineData("file:///C:/Users/test", null)]
+    [InlineData("some search", null)]
+    public void SiteHistoryRedactsSensitiveParts(string input, string? expected)
+        => Assert.Equal(expected, SiteAddress.Host(input));
 
     public void Dispose() => folder.Delete(true);
 
