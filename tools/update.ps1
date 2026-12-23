@@ -50,11 +50,33 @@ New-Item -ItemType Directory -Path "$stage\new","$stage\previous" | Out-Null
 foreach ($part in $parts) {
     Copy-Item -LiteralPath "$source\$part" -Destination "$stage\new" -Recurse
 }
-Stop-Service ManagerPC
+function Stop-ManagerPCForUpdate {
+    # SCM may report Stopped before the worker releases its executable and DLLs.
+    $running = Get-CimInstance Win32_Service -Filter "Name='ManagerPC'"
+    $workerProcess = if ($running.ProcessId) { Get-Process -Id $running.ProcessId -ErrorAction SilentlyContinue }
+    Stop-Service ManagerPC
+    if ($workerProcess) { $null = $workerProcess.WaitForExit(10000) }
+}
+function Move-ManagerPCPart([string]$From, [string]$To) {
+    $root = [IO.Path]::GetFullPath($Product) + '\'
+    foreach ($path in @($From,$To)) {
+        if (![IO.Path]::GetFullPath($path).StartsWith($root,[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Invalid update path.'
+        }
+    }
+    for ($attempt = 0; ; $attempt++) {
+        try { [IO.Directory]::Move($From,$To); return }
+        catch [IO.IOException], [UnauthorizedAccessException] {
+            if ($attempt -ge 12) { throw }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
 try {
+    Stop-ManagerPCForUpdate
     foreach ($part in $parts) {
-        [IO.Directory]::Move("$Product\$part","$stage\previous\$part")
-        [IO.Directory]::Move("$stage\new\$part","$Product\$part")
+        Move-ManagerPCPart "$Product\$part" "$stage\previous\$part"
+        Move-ManagerPCPart "$stage\new\$part" "$Product\$part"
     }
     if ($legacy.Chrome) {
         foreach ($entry in $legacy.Chrome) { Restore-Values $entry }
@@ -65,15 +87,17 @@ try {
     if ($LASTEXITCODE -or $null -eq $state.canChangeHomeworkLimit) { throw '서비스 응답을 확인할 수 없습니다.' }
     if ($legacy.Chrome) { New-Item -ItemType File -Path $migration | Out-Null }
 } catch {
-    Stop-Service ManagerPC
+    $failure = $_
+    Stop-ManagerPCForUpdate
     foreach ($part in $parts) {
         if (Test-Path -LiteralPath "$stage\previous\$part") {
             if (Test-Path -LiteralPath "$Product\$part") {
-                [IO.Directory]::Move("$Product\$part","$stage\new\$part")
+                Move-ManagerPCPart "$Product\$part" "$stage\new\$part"
             }
-            [IO.Directory]::Move("$stage\previous\$part","$Product\$part")
+            Move-ManagerPCPart "$stage\previous\$part" "$Product\$part"
         }
     }
     Start-Service ManagerPC
+    Set-Content -LiteralPath "$stage\failure.log" -Value @($failure.Exception.Message, $failure.ScriptStackTrace) -Encoding UTF8
     throw
 }

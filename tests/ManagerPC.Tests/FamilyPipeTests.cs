@@ -19,6 +19,7 @@ public class FamilyPipeTests
         var owner = me.User!;
         var db = new Database(Path.Combine(folder.FullName, "data.db"));
         db.Initialize();
+        db.AddUsage(DailyBudget.KoreaDate(DateTimeOffset.UtcNow), 401);
         var family = new FamilySession(db, folder.FullName, TimeProvider.System) { AllowTimeLimit = true };
         var channel = Guid.NewGuid().ToString();
         var run = FamilyHost.Listen(family, owner, owner, channel, () => (uint)System.Diagnostics.Process.GetCurrentProcess().SessionId, stop.Token);
@@ -30,6 +31,14 @@ public class FamilyPipeTests
             await parent.Command(new { action = "timeLimit", enabled = true });
             await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "timeLimit", enabled = false }));
             Assert.True((await child.Status()).TimeLimitOnly);
+            var days = Week.Uniform(3, 0, 1440);
+            var restartBaseOn = (await parent.Status()).BudgetDate;
+            await parent.Command(new { action = "schedule", days });
+            Assert.Equal(0, (await child.Status()).Remaining);
+            var restart = new { action = "schedule", days, restartBaseOn };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(restart));
+            await parent.Command(restart);
+            Assert.Equal(180, (await child.Status()).Remaining);
             await parent.Command(new { action = "schedule", days = Week.Uniform(15, 0, 1440) });
             Assert.Equal(900, (await child.Status()).Remaining);
             await Assert.ThrowsAsync<InvalidOperationException>(() => child.Report(1));

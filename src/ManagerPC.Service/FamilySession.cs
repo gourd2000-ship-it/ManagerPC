@@ -173,10 +173,27 @@ public sealed class FamilySession
             hold = false; previous = null; Tick(active, true);
         }
     }
-    public void Schedule(DayPlan[] days)
+    public void Schedule(DayPlan[] days, DateOnly? restartBaseOn = null)
     {
         Week.Validate(days);
-        lock (gate) { Tick(active, true); Set("week", JsonSerializer.Serialize(days)); week = days.ToArray(); Tick(active); }
+        lock (gate)
+        {
+            var state = Tick(active, true);
+            if (restartBaseOn != null && (state.ClockHold || restartBaseOn != state.BudgetDate))
+                throw new ArgumentException("Check the budget date.");
+            Ledger.Write(db, l =>
+            {
+                Put(l, "week", JsonSerializer.Serialize(days));
+                if (restartBaseOn is { } date)
+                {
+                    l.Execute("UPDATE budget_usage SET base_used=0 WHERE date=$p0", date.ToString("O"));
+                    l.Record(AuditKind.BaseTimeRestarted, lastUtc);
+                }
+                return true;
+            });
+            week = days.ToArray();
+            Tick(active);
+        }
     }
 
     private void SaveRules(SiteConfiguration proposed)
@@ -254,25 +271,28 @@ public sealed class FamilySession
                 chargedTicks = Math.Max(0, Math.Min(beforeTicks, allowed.Ticks));
                 pendingTicks += chargedTicks;
             }
+            var today = week[(int)date.DayOfWeek];
+            var daily = today.Minutes * 60L;
+            var saved = db.ReadBudget(date, daily);
             if (rollover)
             {
-                Persist(oldDate, now, true);
+                var oldDaily = week[(int)oldDate.DayOfWeek].Minutes * 60L;
+                Persist(oldDate, now, true, db.ReadBudget(oldDate, oldDaily)
+                    .Charge(oldDaily, pendingTicks / TimeSpan.TicksPerSecond));
                 if (charge && date.DayNumber == oldDate.DayNumber + 1)
                 {
-                    var current = week[(int)date.DayOfWeek];
                     var sinceMidnight = now.ToOffset(TimeSpan.FromHours(9)).TimeOfDay;
-                    if (current.Contains(0))
+                    if (today.Contains(0))
                     {
-                        var left = DailyBudget.RemainingSeconds(current.Minutes * 60, g.ExtraSeconds, db.GetUsage(date));
+                        var left = DailyBudget.RemainingSeconds(daily, g.ExtraSeconds, saved.BaseUsed, saved.ExtraUsed);
                         pendingTicks = Math.Min(Math.Min(sinceMidnight.Ticks, Math.Max(0, elapsed.Ticks - beforeTicks)),
-                            TimeSpan.FromSeconds(Math.Min(left, current.SecondsLeft(0))).Ticks);
+                            TimeSpan.FromSeconds(Math.Min(left, today.SecondsLeft(0))).Ticks);
                     }
                 }
             }
             var homeworkNow = g.Homework?.PausedAt ?? now;
-            var today = week[(int)date.DayOfWeek];
-            var used = db.GetUsage(date) + pendingTicks / TimeSpan.TicksPerSecond;
-            var remaining = DailyBudget.RemainingSeconds(today.Minutes * 60, g.ExtraSeconds, used);
+            var usage = saved.Charge(daily, pendingTicks / TimeSpan.TicksPerSecond);
+            var remaining = DailyBudget.RemainingSeconds(daily, g.ExtraSeconds, usage.BaseUsed, usage.ExtraUsed);
             int window = today.SecondsLeft((int)now.ToOffset(TimeSpan.FromHours(9)).TimeOfDay.TotalSeconds);
             var target = SessionDecision.Evaluate(stopped, hold || !g.Configured, g.Homework?.Deadline, remaining, window > 0, homeworkNow);
             var mode = Fault == null ? target : OperatingMode.Waiting;
@@ -284,7 +304,7 @@ public sealed class FamilySession
             };
             if (!initialized || flush || active != isActive || mode != previous?.Mode || hold != previous?.ClockHold ||
                 pendingTicks >= 30 * TimeSpan.TicksPerSecond || now - checkpoint >= TimeSpan.FromSeconds(30))
-                Persist(date, now, false);
+                Persist(date, now, false, usage);
             active = isActive; lastAwake = awake; lastStamp = stamp; lastUtc = now; initialized = true;
             var timed = CanChangeTimeLimit && timeLimit && g.Configured;
             var sample = activity.Enabled && active && mode == OperatingMode.General;
@@ -296,11 +316,13 @@ public sealed class FamilySession
                 CanChangeHomeworkLimit && homeworkLimit && g.Configured, CanChangeHomeworkLimit)
                 {
                     TargetMode = target, Reporting = activity.Enabled, SampleFocus = sample, ReportingError = reportingError,
+                    BudgetDate = date, UsedSeconds = usage.Total, BaseUsedSeconds = usage.BaseUsed,
+                    ExtraRemainingSeconds = Math.Max(0, g.ExtraSeconds - usage.ExtraUsed),
                     TimerPaused = mode == OperatingMode.General ? !active : g.Homework?.PausedAt != null
                 };
         }
     }
-    private void Persist(DateOnly date, DateTimeOffset now, bool endOfDay)
+    private void Persist(DateOnly date, DateTimeOffset now, bool endOfDay, DailyBudget.Usage usage)
     {
         long seconds = pendingTicks / TimeSpan.TicksPerSecond;
         long fraction = endOfDay ? 0 : pendingTicks % TimeSpan.TicksPerSecond;
@@ -310,6 +332,10 @@ public sealed class FamilySession
                 INSERT INTO daily_usage(date,used_seconds) VALUES($p0,$p1)
                 ON CONFLICT(date) DO UPDATE SET used_seconds=used_seconds+excluded.used_seconds
                 """, date.ToString("O"), seconds);
+            // Also snapshot legacy usage before a schedule change or a new approval.
+            if (usage.Total > 0) l.Execute("""
+                INSERT OR REPLACE INTO budget_usage(date,base_used,extra_used) VALUES($p0,$p1,$p2)
+                """, date.ToString("O"), usage.BaseUsed, usage.ExtraUsed);
             Put(l, "clock", now.ToString("O"));
             Put(l, "fraction", fraction.ToString());
             return true;

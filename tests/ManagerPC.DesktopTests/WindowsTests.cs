@@ -13,6 +13,12 @@ namespace ManagerPC.DesktopTests;
 
 public class WindowsTests
 {
+    // Rendering the views can take several seconds. Keep the usage clock fixed during UI assertions.
+    private sealed class ViewClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2026, 12, 23, 14, 22, 19, TimeSpan.Zero);
+        public override long GetTimestamp() => 0;
+    }
     [Fact]
     public async Task SetupThroughHomeworkAndRevokeUsingRealViews()
     {
@@ -59,7 +65,10 @@ public class WindowsTests
         using var me = WindowsIdentity.GetCurrent();
         var db = new Database(Path.Combine(folder.FullName, "view.db"));
         db.Initialize();
-        var family = new FamilySession(db, folder.FullName, TimeProvider.System) { AllowTimeLimit = true };
+        var clock = new ViewClock();
+        db.AddUsage(DailyBudget.KoreaDate(clock.GetUtcNow()), 401);
+        var family = new FamilySession(db, folder.FullName, clock) { AllowTimeLimit = true };
+        family.Schedule(Week.Uniform(3, 0, 1440));
         family.Import(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sites.json")));
         var suffix = Guid.NewGuid().ToString();
         var run = FamilyHost.Listen(family, me.User!, me.User!, suffix, () => (uint)System.Diagnostics.Process.GetCurrentProcess().SessionId, stop.Token);
@@ -81,10 +90,13 @@ public class WindowsTests
             Assert.True(agent.Topmost);
             Assert.Equal(Visibility.Collapsed, pause.Visibility);
             Assert.Equal(WindowStyle.None, agent.WindowStyle);
-            ((ComboBox)agent.FindName("Minutes")).Text = "10";
+            Assert.Contains("오늘 일반 사용 6분 41초", ((TextBlock)admin.FindName("BudgetSummary")).Text);
+            ((ComboBox)agent.FindName("Minutes")).Text = "2";
             ((PasswordBox)agent.FindName("Secret")).Password = "test-only";
             await agent.SubmitAsync();
-            Assert.Equal(600, family.Snapshot().ExtraSeconds);
+            Assert.Equal(120, family.Snapshot().ExtraSeconds);
+            Assert.False(agent.Topmost);
+            Assert.Equal("00:02:00", ((TextBlock)agent.FindName("TimeLeft")).Text);
             family.Tick(true, parentConsole: false);
             await agent.RefreshAsync();
             Capture(agent, "pause-general");
@@ -115,7 +127,7 @@ public class WindowsTests
             using (var connection = db.Open())
             using (var cmd = connection.CreateCommand())
             {
-                var now = DateTimeOffset.UtcNow;
+                var now = clock.GetUtcNow();
                 cmd.CommandText = """
                     INSERT INTO activity(day,started,app,host,duration_ms,reason) VALUES
                         ($day,$at,'chrome.exe','example.org',243000,'general'),
@@ -146,6 +158,7 @@ public class WindowsTests
             Assert.Equal(Visibility.Visible, ((TextBlock)agent.FindName("Recording")).Visibility);
             var kind = (ComboBox)agent.FindName("Kind");
             kind.SelectedIndex = 1;
+            ((ComboBox)agent.FindName("Minutes")).Text = "10";
             var choices = ((Panel)agent.FindName("Choices")).Children.OfType<CheckBox>().ToArray();
             Assert.Equal(2, choices.Length);
             choices[0].IsChecked = true;
@@ -184,7 +197,7 @@ public class WindowsTests
             ((PasswordBox)agent.FindName("Secret")).Password = "test-only";
             await agent.SubmitAsync();
             Assert.True(family.Snapshot().Homework!.Export);
-            Assert.Equal(600, family.Snapshot().Remaining);
+            Assert.Equal(120, family.Snapshot().Remaining);
             var history = await new FamilyClient(true, suffix, me.User!).Audit();
             Assert.Contains(history, x => x.Export && x.SiteIds.Contains("canva"));
             Capture(agent, "homework");

@@ -20,6 +20,93 @@ public class SessionFlowTests : IDisposable
     }
     FamilySession Open() => new(db, folder.FullName, clock);
     void Advance(int seconds) => clock.Advance(seconds);
+
+    DayPlan[] WednesdayAfterUse()
+    {
+        Advance(86430);
+        Assert.Equal(DayOfWeek.Wednesday, clock.Day.DayOfWeek);
+        var days = Week.Uniform(60, 0, 1440);
+        session.Schedule(days);
+        session.Tick(true);
+        Advance(401);
+        days[(int)DayOfWeek.Wednesday] = new(3, 0, 1440);
+        return days;
+    }
+
+    [Fact]
+    public void ParentCanStartThreeFreshMinutesWithoutDeletingUsageOrRefillingOnSave()
+    {
+        var days = WednesdayAfterUse();
+        session.Schedule(days, clock.Day);
+        var state = session.Snapshot();
+        Assert.Equal(OperatingMode.General, state.Mode);
+        Assert.Equal(180, state.Remaining);
+        Assert.Equal(401, state.UsedSeconds);
+        Assert.Equal(0, state.BaseUsedSeconds);
+        Advance(23);
+        session.Schedule(days);
+        days[0] = new(90, 0, 1440);
+        session.Schedule(days);
+        Assert.Throws<ArgumentException>(() => session.Schedule(days, clock.Day.AddDays(-1)));
+        var reopened = Open();
+        Assert.Equal(157, reopened.Tick(true).Remaining);
+        Advance(157);
+        Assert.Equal(OperatingMode.Waiting, reopened.Snapshot().Mode);
+        Assert.Equal(581, db.GetUsage(clock.Day));
+        Assert.Single(reopened.Audit(), a => a.Kind == AuditKind.BaseTimeRestarted);
+    }
+
+    [Fact]
+    public void TwoMinuteApprovalUnlocksAfterLimitReductionAndOnlyChargesNewUsage()
+    {
+        var days = WednesdayAfterUse();
+        session.Schedule(days);
+        Assert.Equal(OperatingMode.Waiting, session.Snapshot().Mode);
+        var grant = new GrantRequest(Guid.NewGuid(), GrantKind.General, 2, [], false);
+        Assert.Equal(GrantResult.Granted, session.Grant(grant, "test"));
+        Assert.Equal(OperatingMode.General, session.Snapshot().Mode);
+        Assert.Equal(120, session.Snapshot().UntilEnd);
+        Advance(41);
+        Assert.Equal(79, session.Tick(false).ExtraRemainingSeconds);
+        var reopened = Open();
+        Assert.Equal(79, reopened.Tick(true).Remaining);
+        Assert.Equal(GrantResult.Duplicate, reopened.Grant(grant, "test"));
+        Advance(79);
+        Assert.Equal(OperatingMode.Waiting, reopened.Snapshot().Mode);
+        Assert.Equal(521, db.GetUsage(clock.Day));
+        Assert.Equal(GrantResult.Granted, reopened.Grant(grant with { Id = Guid.NewGuid() }, "test"));
+        Assert.Equal(120, reopened.Snapshot().Remaining);
+        Advance(12);
+        reopened.Schedule(days, clock.Day);
+        Assert.Equal(288, reopened.Snapshot().Remaining);
+        Advance(182);
+        Assert.Equal(106, reopened.Snapshot().ExtraRemainingSeconds);
+        reopened.Stop(true);
+        reopened.Stop(false);
+        Assert.Equal(0, reopened.Snapshot().Remaining);
+        Assert.Equal(GrantResult.Granted, reopened.Grant(grant with { Id = Guid.NewGuid() }, "test"));
+        Assert.Equal(120, reopened.Snapshot().Remaining);
+    }
+
+    [Fact]
+    public void LegacyCombinedUsageDoesNotReplayOldGrantsOrAbsorbNewOnes()
+    {
+        Advance(30);
+        db.AddUsage(clock.Day, 101);
+        using (var c = db.Open())
+        using (var sql = c.CreateCommand())
+        {
+            sql.CommandText = "INSERT INTO extra_time(day,seconds) VALUES($date,60)";
+            sql.Parameters.AddWithValue("$date", clock.Day.ToString("O"));
+            sql.ExecuteNonQuery();
+        }
+        var upgraded = Open();
+        Assert.Equal(19, upgraded.Snapshot().Remaining);
+        upgraded.Schedule(Week.Uniform(0, 0, 1440));
+        Assert.Equal(19, upgraded.Snapshot().Remaining);
+        Assert.Equal(GrantResult.Granted, upgraded.Grant(new(Guid.NewGuid(), GrantKind.General, 2, [], false), "test"));
+        Assert.Equal(139, Open().Snapshot().Remaining);
+    }
     [Fact]
     public void ActiveUsageFlushesAndRestartsWithoutDuplicatingTime()
     {

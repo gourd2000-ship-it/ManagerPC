@@ -4,12 +4,23 @@ public static class DailyBudget
 {
     public sealed record UsageSegment(DateOnly Date, TimeSpan Duration);
 
-    public static long RemainingSeconds(long daily, long extra, long used)
+    public readonly record struct Usage(long Total, long BaseUsed, long ExtraUsed)
+    {
+        public Usage Charge(long daily, long seconds)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(seconds);
+            var fromBase = Math.Min(seconds, Math.Max(0, daily - BaseUsed));
+            return new(checked(Total + seconds), BaseUsed + fromBase, ExtraUsed + (seconds - fromBase));
+        }
+    }
+
+    public static long RemainingSeconds(long daily, long extra, long used, long extraUsed = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(daily);
         ArgumentOutOfRangeException.ThrowIfNegative(extra);
         ArgumentOutOfRangeException.ThrowIfNegative(used);
-        return Math.Max(0, checked(daily + extra) - used);
+        ArgumentOutOfRangeException.ThrowIfNegative(extraUsed);
+        return checked(Math.Max(0, daily - used) + Math.Max(0, extra - extraUsed));
     }
 
     public static DateOnly KoreaDate(DateTimeOffset instant)

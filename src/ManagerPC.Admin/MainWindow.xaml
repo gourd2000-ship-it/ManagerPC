@@ -17,11 +17,12 @@
  <TextBlock DockPanel.Dock="Bottom" x:Name="Notice" Foreground="#953D2C" Margin="0,12,0,0" TextWrapping="Wrap" MinHeight="24"/>
  <TabControl x:Name="Tabs" BorderBrush="#CADBD9" Padding="18" SelectionChanged="DashboardSelected">
  <TabItem Header="요일별 시간"><DockPanel>
- <TextBlock DockPanel.Dock="Top" Text="분 단위로 한도를 정하고 시작과 종료는 24시간제로 입력하세요. 하루 전체는 00:00 ~ 24:00입니다." Margin="0,0,0,12" TextWrapping="Wrap"/>
+ <TextBlock DockPanel.Dock="Top" Text="한도는 하루 기준입니다. 오늘 기본 시간은 저장할 때 새로 시작할 수 있습니다. 종일 허용은 00:00 ~ 24:00입니다." Margin="0,0,0,6" TextWrapping="Wrap"/>
+ <TextBlock DockPanel.Dock="Top" x:Name="BudgetSummary" FontWeight="SemiBold" Margin="0,0,0,8" TextWrapping="Wrap"/>
  <WrapPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
  <Button Content="일정 저장" Click="SaveDays"/><Button Content="시계 확인 후 보류 해제" x:Name="Clock" Click="Confirm" Background="#946020" Visibility="Collapsed"/>
  </WrapPanel>
- <DataGrid x:Name="Plans" MinColumnWidth="128" RowHeight="31" CanUserSortColumns="False"><DataGrid.Columns>
+ <DataGrid x:Name="Plans" MinColumnWidth="128" RowHeight="26" CanUserSortColumns="False"><DataGrid.Columns>
  <DataGridTextColumn Width="*" Header="요일" Binding="{Binding Day}" IsReadOnly="True"/>
  <DataGridTextColumn Width="*" Header="한도 (분)" Binding="{Binding Minutes}"/>
  <DataGridTextColumn Width="*" Header="시작" Binding="{Binding Start}"/>

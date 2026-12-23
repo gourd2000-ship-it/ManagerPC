@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using ManagerPC.Core;
 
 namespace ManagerPC.Service.Storage;
 
@@ -7,7 +8,7 @@ public enum AuditKind
     ApprovalGranted, ApprovalCancelled, AuthenticationFailed, PolicyError,
     AuthenticationThrottled, ApprovalRejected, PasswordChanged, ManualStop, Resumed, ClockConfirmed,
     TimeLimitEnabled, TimeLimitDisabled, HomeworkLimitEnabled, HomeworkLimitDisabled,
-    HomeworkStarted, AppCloseDenied
+    HomeworkStarted, AppCloseDenied, BaseTimeRestarted
 }
 
 // The service owns the data directory. Callers never send a database path over IPC.
@@ -37,6 +38,9 @@ public sealed class Database(string filePath)
             PRAGMA journal_mode = WAL;
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS daily_usage (date TEXT PRIMARY KEY, used_seconds INTEGER NOT NULL CHECK (used_seconds >= 0));
+            CREATE TABLE IF NOT EXISTS budget_usage (
+                date TEXT PRIMARY KEY, base_used INTEGER NOT NULL CHECK (base_used >= 0),
+                extra_used INTEGER NOT NULL CHECK (extra_used >= 0));
             CREATE TABLE IF NOT EXISTS activity (
                 id INTEGER PRIMARY KEY, day TEXT NOT NULL, started TEXT NOT NULL, app TEXT NOT NULL,
                 host TEXT, duration_ms INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL);
@@ -51,6 +55,8 @@ public sealed class Database(string filePath)
                 action TEXT NOT NULL, minutes INTEGER NOT NULL, sites TEXT NOT NULL, export INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS extra_time (
                 day TEXT PRIMARY KEY, seconds INTEGER NOT NULL CHECK(seconds>=0));
+            CREATE TRIGGER IF NOT EXISTS revoke_extra AFTER DELETE ON extra_time
+            BEGIN UPDATE budget_usage SET extra_used=0 WHERE date=OLD.day; END;
             """;
         command.ExecuteNonQuery();
     }
@@ -79,6 +85,25 @@ public sealed class Database(string filePath)
         command.Parameters.AddWithValue("$date", date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$seconds", seconds);
         if (command.ExecuteNonQuery() != 1) throw new OverflowException("Usage exceeds maximum value.");
+    }
+
+    internal DailyBudget.Usage ReadBudget(DateOnly date, long daily)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT u.used_seconds, b.base_used, b.extra_used, coalesce(e.seconds,0)
+            FROM daily_usage u LEFT JOIN budget_usage b ON b.date=u.date
+            LEFT JOIN extra_time e ON e.day=u.date WHERE u.date=$date
+            """;
+        command.Parameters.AddWithValue("$date", date.ToString("O"));
+        using var row = command.ExecuteReader();
+        if (!row.Read()) return default;
+        var total = row.GetInt64(0);
+        if (!row.IsDBNull(1)) return new(total, row.GetInt64(1), row.GetInt64(2));
+        // Older versions stored only the combined usage. Preserve the old balance on upgrade.
+        var spent = Math.Min(row.GetInt64(3), Math.Max(0, total - daily));
+        return new(total, total - spent, spent);
     }
 
     public long GetUsage(DateOnly date)

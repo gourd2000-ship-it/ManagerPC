@@ -33,4 +33,8 @@ public sealed record FamilyStatus(OperatingMode Mode, long Remaining, long Until
     public bool SampleFocus { get; init; }
     public bool ReportingError { get; init; }
     public bool TimerPaused { get; init; }
+    public DateOnly BudgetDate { get; init; }
+    public long UsedSeconds { get; init; }
+    public long BaseUsedSeconds { get; init; }
+    public long ExtraRemainingSeconds { get; init; }
 }

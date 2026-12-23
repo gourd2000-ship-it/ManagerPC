@@ -33,6 +33,7 @@ public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool 
         public string? Json { get; init; }
         public string? Site { get; init; }
         public DayPlan[]? Days { get; init; }
+        public DateOnly? RestartBaseOn { get; init; }
         public required string Action { get; init; }
         public string? Password { get; init; }
         public GrantRequest? Request { get; init; }
@@ -78,7 +79,7 @@ public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool 
         {
             switch (command)
             {
-                case { Action: "schedule", Days: { } days }: family.Schedule(days); break;
+                case { Action: "schedule", Days: { } days }: family.Schedule(days, command.RestartBaseOn); break;
                 case { Action: "reporting", Enabled: bool enabled }: family.SetReporting(enabled); break;
                 case { Action: "clearActivity" }: family.ClearActivity(); break;
                 case { Action: "report", Period: int period }: return JsonSerializer.Serialize(family.Report(period), Json);

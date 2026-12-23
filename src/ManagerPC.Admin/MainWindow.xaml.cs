@@ -78,11 +78,14 @@ public partial class MainWindow : Window
         finally { IsEnabled = true; busy = false; }
     }
     public async Task RefreshAsync() => ShowStatus(await client.Status(), true);
+    static string DurationText(long seconds) => $"{seconds / 60}분 {seconds % 60}초";
     private void ShowStatus(FamilyStatus info, bool reload = false)
     {
         var reconnect = !Tabs.IsEnabled;
         Tabs.IsEnabled = Stop.IsEnabled = true;
         var parentOnly = info.Child.Length == 0;
+        BudgetSummary.Text = parentOnly ? "" :
+            $"오늘 일반 사용 {DurationText(info.UsedSeconds)}   ·   기본 시간에서 차감 {DurationText(info.BaseUsedSeconds)}   ·   남은 추가 시간 {DurationText(info.ExtraRemainingSeconds)}";
         Dashboard.IsEnabled = !parentOnly && info.Configured;
         reporting = info.Reporting;
         ToggleLog.Content = reporting ? "기록 끄기" : "기록 켜기";
@@ -185,7 +188,25 @@ public partial class MainWindow : Window
     {
         Plans.CommitEdit(DataGridEditingUnit.Cell, true); Plans.CommitEdit(DataGridEditingUnit.Row, true);
         var days = Plans.ItemsSource.Cast<Row>().Select(r => r.Plan()).ToArray();
-        Week.Validate(days); await Change(new { action = "schedule", days });
+        Week.Validate(days);
+        var info = await client.Status();
+        var today = (int)info.BudgetDate.DayOfWeek;
+        var minutes = days[today].Minutes;
+        DateOnly? restartBaseOn = null;
+        if (!info.ClockHold && info.BaseUsedSeconds > 0 && minutes > 0 &&
+            (minutes != info.Week[today].Minutes || days.SequenceEqual(info.Week)))
+        {
+            var left = Math.Max(0, minutes * 60L - info.BaseUsedSeconds);
+            var choice = MessageBox.Show(this,
+                $"오늘 기본 시간에서 이미 {DurationText(info.BaseUsedSeconds)}를 사용했습니다.\n" +
+                $"지금부터 기본 시간 {minutes}분을 새로 허용할까요?\n\n" +
+                $"예  ·  지금부터 {minutes}분 허용\n아니요  ·  오늘 사용분을 빼고 {DurationText(left)} 허용\n\n" +
+                $"남은 추가 시간 {DurationText(info.ExtraRemainingSeconds)}은 그대로 유지됩니다.",
+                "오늘 기본 시간 적용", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.No);
+            if (choice == MessageBoxResult.Cancel) throw new InvalidOperationException("일정 저장을 취소했습니다.");
+            if (choice == MessageBoxResult.Yes) restartBaseOn = info.BudgetDate;
+        }
+        await Change(new { action = "schedule", days, restartBaseOn });
     }, "일정을 저장했습니다.");
     public async Task SavePasswordAsync()
     {
@@ -230,6 +251,7 @@ public partial class MainWindow : Window
         "AuthenticationThrottled" => "인증 대기",
         "ManualStop" => "수동 중지",
         "Resumed" => "중지 해제",
+        "BaseTimeRestarted" => "오늘 기본 시간 새로 시작",
         "TimeLimitEnabled" => "시간 제한 켜기",
         "TimeLimitDisabled" => "시간 제한 끄기",
         "HomeworkLimitEnabled" => "숙제 제한 켜기",

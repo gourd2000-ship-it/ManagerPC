@@ -8,6 +8,7 @@ public class BudgetTests
     [InlineData(3600, 0, 2700, 900)]
     [InlineData(3600, 600, 2700, 1500)]
     [InlineData(0, 0, 100, 0)]
+    [InlineData(180, 120, 401, 120)]
     public void RemainingNeverGoesBelowZero(long daily, long extra, long used, long expected)
     {
         Assert.Equal(expected, DailyBudget.RemainingSeconds(daily, extra, used));
