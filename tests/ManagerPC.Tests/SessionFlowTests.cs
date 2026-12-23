@@ -74,6 +74,38 @@ public class SessionFlowTests : IDisposable
     }
 
     [Fact]
+    public void ChildStartPreservesFreeTimeAndPolicyFaultFreezesHomeworkUntilRecovery()
+    {
+        Advance(30); // Begin after midnight so the whole test shares one daily budget.
+        var timed = new FamilySession(db, folder.FullName, clock, defaultHomeworkLimit: true) { Enforcing = true };
+        timed.Import(Sites);
+        timed.Tick(true);
+        Advance(5);
+        var start = new GrantRequest(Guid.NewGuid(), GrantKind.Homework, 1, ["art"], false);
+        Assert.Equal(GrantResult.Granted, timed.Grant(start, ""));
+        Advance(10);
+        Assert.Equal(55, timed.Snapshot().Remaining);
+        timed.Fault = "app access denied";
+        Assert.Equal(OperatingMode.Waiting, timed.Tick(false, parentConsole: false).Mode);
+        Assert.Equal(OperatingMode.Homework, timed.Snapshot().TargetMode);
+        Advance(90);
+        Assert.NotNull(timed.Tick(false, parentConsole: false).Homework!.PausedAt);
+        Assert.Equal(GrantResult.Invalid, timed.Grant(start with { Id = Guid.NewGuid() }, ""));
+        timed.Fault = null;
+        Assert.Equal(50, timed.Tick(true, parentConsole: false).UntilEnd);
+        timed.Fault = "app access denied";
+        var finish = new GrantRequest(Guid.NewGuid(), GrantKind.Cancel, 0, [], false);
+        Assert.Equal(GrantResult.BadPassword, timed.Grant(finish, ""));
+        Assert.NotNull(timed.Snapshot().Homework);
+        Assert.Equal(GrantResult.Granted, timed.Grant(finish with { Id = Guid.NewGuid() }, "test"));
+        Assert.Equal(OperatingMode.Waiting, timed.Snapshot().Mode);
+        Assert.Equal(OperatingMode.General, timed.Snapshot().TargetMode);
+        timed.Fault = null;
+        Assert.Equal(OperatingMode.General, timed.Tick(true).Mode);
+        Assert.Equal(55, timed.Snapshot().Remaining);
+    }
+
+    [Fact]
     public void HomeworkExpiryAndManualStopOverrideGeneral()
     {
         session.Tick(true);

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <Compile Include="../TransitionTrace.cs" Link="TransitionTrace.cs" />
     <ProjectReference Include="..\ManagerPC.Core\ManagerPC.Core.csproj" />
   </ItemGroup>
 

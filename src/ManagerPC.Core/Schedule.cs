@@ -24,4 +24,9 @@ public sealed record FamilyStatus(OperatingMode Mode, long Remaining, long Until
     bool Stopped, bool ClockHold, bool Configured, DateTimeOffset? RetryAt, SiteChoice[] Sites, DayPlan[] Week,
     string Child, bool Enforcing, string? Fault, long ExtraSeconds,
     bool TimeLimitOnly = false, bool CanChangeTimeLimit = false,
-    bool HomeworkLimit = false, bool CanChangeHomeworkLimit = false);
+    bool HomeworkLimit = false, bool CanChangeHomeworkLimit = false)
+{
+    // The worker retries this policy while the UI remains locked during a fault.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public OperatingMode TargetMode { get; init; }
+}

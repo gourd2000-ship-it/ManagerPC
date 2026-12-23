@@ -17,11 +17,11 @@
  </StackPanel></Border>
  <Border Background="White" Padding="20" Margin="0,14,0,0" CornerRadius="14">
  <StackPanel x:Name="Form">
- <TextBlock Text="부모 승인" FontSize="18" FontWeight="Bold"/>
+ <TextBlock Text="숙제와 사용 시간" FontSize="18" FontWeight="Bold"/>
  <ComboBox x:Name="Kind" SelectedIndex="0" SelectionChanged="SelectKind">
- <ComboBoxItem Content="오늘 일반 시간 추가"/><ComboBoxItem Content="새 숙제 시작"/>
+ <ComboBoxItem Content="오늘 일반 시간 추가"/><ComboBoxItem Content="숙제 시작"/>
  <ComboBoxItem Content="숙제 사이트와 내보내기 변경"/><ComboBoxItem Content="숙제 시간 연장"/>
- <ComboBoxItem Content="숙제 시간 단축"/><ComboBoxItem Content="숙제 취소"/>
+ <ComboBoxItem Content="숙제 시간 단축"/><ComboBoxItem Content="숙제 완료 · 숙제 모드 해제"/>
  </ComboBox>
  <StackPanel x:Name="Picker" Visibility="Collapsed">
  <TextBlock Text="사용할 학습 사이트" FontWeight="SemiBold"/>
@@ -32,7 +32,8 @@
  <StackPanel x:Name="Amount"><TextBlock Text="시간 (분)  ·  직접 입력 가능"/>
  <ComboBox x:Name="Minutes" IsEditable="True" Text="30"><ComboBoxItem Content="10"/><ComboBoxItem Content="30"/><ComboBoxItem Content="60"/></ComboBox>
  </StackPanel>
- <TextBlock Text="부모 전용 암호"/><PasswordBox x:Name="Secret" MaxLength="1024"/>
+ <TextBlock x:Name="StartHint" TextWrapping="Wrap" Margin="0,0,0,6" Foreground="#186B60"/>
+ <TextBlock x:Name="SecretLabel" Text="부모 전용 암호"/><PasswordBox x:Name="Secret" MaxLength="1024"/>
  <Button x:Name="Submit" Content="승인 요청" Click="Send" IsDefault="True" Margin="0,4"/>
  <TextBlock x:Name="Message" Foreground="#924022" TextWrapping="Wrap" Margin="0,6,0,0"/>
  </StackPanel>

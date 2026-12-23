@@ -49,6 +49,7 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
         var chrome = new ChildChrome(child, path, platform);
         var listen = FamilyHost.Listen(family, parent, child, "", WindowsSession.WTSGetActiveConsoleSessionId, stop.Token);
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        var trace = new TransitionTrace(4101);
         try
         {
             do
@@ -56,37 +57,52 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
                 if (listen.IsCompleted) break;
                 OperatingMode? restriction = null;
                 platform.Session = null;
+                var stage = "console";
                 try
                 {
                     var (target, parentActive) = WindowsSession.ConsoleUser(child, parent);
                     platform.Session = target;
-                    var state = family.Tick(windows.Active(target), parentConsole: parentActive);
+                    stage = "tick";
+                    var active = windows.Active(target);
+                    var state = family.Tick(active, parentConsole: parentActive);
                     // Retry the real assignment after a policy error, even while the UI is held in Waiting.
-                    bool study = state.HomeworkLimit && state.Homework != null && !state.Stopped && !state.ClockHold;
+                    bool study = state.HomeworkLimit && state.TargetMode == OperatingMode.Homework;
                     restriction = study ? OperatingMode.Homework :
-                        state.Enforcing && state.Mode == OperatingMode.Waiting ? OperatingMode.Waiting :
+                        state.Enforcing && state.TargetMode == OperatingMode.Waiting ? OperatingMode.Waiting :
                         managed ? OperatingMode.General : null;
+                    if (trace.Enabled)
+                        trace.State(state, $"service session={target} parent={parentActive} active={active} restriction={restriction?.ToString() ?? "none"}",
+                            heartbeat: target.HasValue);
+                    stage = "monitor";
                     platform.Monitor(restriction);
                     var sites = family.Sites;
                     // Switching to the parent suspends the assignment without restarting the child's browser.
                     if (target.HasValue || !study)
                     {
+                        stage = "build-policy";
                         var policy = study ? ChromePolicy.Build(OperatingMode.Homework, sites, state.Homework) : null;
                         bool mic = state.CanChangeHomeworkLimit && sites.Any(s => s.Enabled && SiteRules.IsLittleFox(s));
+                        stage = study ? "apply-chrome" : "restore-chrome";
                         chrome.Reconcile(policy, mic);
+                        family.Fault = null;
+                        trace.Recovered();
                     }
-                    family.Fault = null;
                 }
                 catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException
                     or InvalidDataException or System.Security.SecurityException or System.Text.Json.JsonException or ArgumentException)
                 {
-                    if (family.Fault == null) db.WriteAudit(AuditKind.PolicyError, DateTimeOffset.UtcNow);
-                    family.Fault = ex is InvalidDataException ? "기존 Chrome 정책과 충돌하거나 학습 사이트 설정이 올바르지 않습니다." :
+                    trace.Error(stage, ex);
+                    var denied = ex.GetBaseException() is System.ComponentModel.Win32Exception { NativeErrorCode: 5 } cause &&
+                        cause.Data.Contains("app");
+                    if (family.Fault == null)
+                        db.WriteAudit(denied ? AuditKind.AppCloseDenied : AuditKind.PolicyError, DateTimeOffset.UtcNow);
+                    family.Fault = denied ? "일부 앱을 닫을 권한이 없어 다시 시도하고 있어요." :
+                        ex is InvalidDataException ? "기존 Chrome 정책과 충돌하거나 학습 사이트 설정이 올바르지 않습니다." :
                         "자녀 세션 또는 정책 적용 오류 • 자녀 계정과 Chrome 설치 상태를 확인하세요.";
                     family.Tick(false, true);
                     if (restriction.HasValue && platform.Session.HasValue)
                     {
-                        try { platform.CloseChrome(); }
+                        try { chrome.CloseAfterFault(); }
                         catch (Exception failure) { Console.Error.WriteLine(failure.GetType().Name); }
                         try { platform.Monitor(OperatingMode.Waiting, false); }
                         catch (Exception failure) { Console.Error.WriteLine(failure.GetType().Name); }

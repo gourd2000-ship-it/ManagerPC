@@ -19,6 +19,35 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
         .FirstOrDefault(File.Exists) ?? "";
     [DllImport("advapi32.dll", SetLastError = true)]
     static extern bool OpenProcessToken(SafeProcessHandle process, int access, out SafeAccessTokenHandle token);
+    const int QueryLimitedInformation = 0x1000;
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern SafeProcessHandle OpenProcess(int access, bool inherit, int pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool QueryFullProcessImageName(SafeProcessHandle process, int flags, [Out] char[] path, ref int size);
+    [DllImport("kernel32.dll")]
+    static extern bool GetProcessInformation(SafeProcessHandle process, int info, out uint level, int size);
+
+    static bool ProtectedProcess(SafeProcessHandle process)
+    {
+        const int ProcessProtectionLevelInfo = 7;
+        const uint ProtectionLevelNone = 0xfffffffe;
+        return GetProcessInformation(process, ProcessProtectionLevelInfo, out var level, sizeof(uint))
+            && level != ProtectionLevelNone;
+    }
+
+    static string Image(SafeProcessHandle process)
+    {
+        var path = new char[512];
+        var size = path.Length;
+        if (!QueryFullProcessImageName(process, 0, path, ref size))
+        {
+            if (Marshal.GetLastWin32Error() != 122) throw new Win32Exception();
+            path = new char[32768];
+            size = path.Length;
+            if (!QueryFullProcessImageName(process, 0, path, ref size)) throw new Win32Exception();
+        }
+        return new string(path, 0, size);
+    }
     public void LaunchChrome(IEnumerable<string> startUrls)
     {
         if (Session is not int session) return;
@@ -38,8 +67,10 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
     }
     private static string? Image(int pid)
     {
-        try { using var p = Process.GetProcessById(pid); return p.MainModule?.FileName; }
-        catch (Exception e) when (e is Win32Exception or InvalidOperationException or ArgumentException) { return null; }
+        using var handle = OpenProcess(QueryLimitedInformation, false, pid);
+        if (handle.IsInvalid) return null;
+        try { return Image(handle); }
+        catch (Win32Exception) { return null; }
     }
     public void Monitor(OperatingMode? restriction, bool requireAgent = true)
     {
@@ -67,7 +98,10 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
             if (!restricted) continue;
             try { Close(process); }
             catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException)
-            { failure ??= ex; }
+            {
+                ex.Data["app"] = process.Name;
+                failure ??= ex;
+            }
         }
         if (failure != null) throw new IOException("Child app could not be closed.", failure);
     }
@@ -76,15 +110,19 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
         // Pin the handle and recheck both the token and the session before acting on a sampled PID.
         try
         {
-            if (Image(entry.Id) is { } initial && !AppDecision.CanClose(initial, WindowsRoot)) return;
+            // MainModule reads process memory and Process.SafeHandle requests full access.
+            // Neither is needed to identify a Windows component or a protected process.
+            using var handle = OpenProcess(QueryLimitedInformation, false, entry.Id);
+            if (handle.IsInvalid) throw new Win32Exception();
+            if (ProtectedProcess(handle)) return;
+            var image = Image(handle);
+            if (!AppDecision.CanClose(image, WindowsRoot) ||
+                !Path.GetFileName(image).Equals(entry.Name, StringComparison.OrdinalIgnoreCase)) return;
             using var p = Process.GetProcessById(entry.Id);
             if (p.SessionId != entry.Session || p.HasExited) return;
-            if (!OpenProcessToken(p.SafeHandle, 8, out var token)) throw new Win32Exception();
+            if (!OpenProcessToken(handle, 8, out var token)) throw new Win32Exception();
             using (token) using (var owner = new WindowsIdentity(token.DangerousGetHandle()))
                 if (owner.User != child) return;
-            var image = p.MainModule?.FileName;
-            if (image == null || !AppDecision.CanClose(image, WindowsRoot) ||
-               !Path.GetFileName(image).Equals(entry.Name, StringComparison.OrdinalIgnoreCase)) return;
             if (p.CloseMainWindow() && p.WaitForExit(800)) return;
             if (!p.HasExited) p.Kill(false);
             if (!p.WaitForExit(1000)) throw new IOException("Exit timeout.");

@@ -45,6 +45,12 @@ internal sealed class ChildChrome(SecurityIdentifier child, string folder, Windo
 
     IReadOnlyDictionary<string, object> IEnforcement.Read() => store!.Read();
     void IEnforcement.CloseChrome() => platform.CloseChrome();
+    public void CloseAfterFault()
+    {
+        // A verified policy in the registry no longer means its browser is running.
+        coordinator = null;
+        platform.CloseChrome();
+    }
     void IEnforcement.LaunchChrome() => platform.LaunchChrome(startUrls);
     void IEnforcement.Write(IReadOnlyDictionary<string, object?> edits) => ApplyEdits(edits, store!.Read());
 

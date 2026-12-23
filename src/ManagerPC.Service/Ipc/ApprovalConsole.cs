@@ -11,7 +11,7 @@ public static class ApprovalConsole
 {
     public sealed record Command(bool Parent, string Action, GrantRequest? Request = null)
     {
-        public bool NeedsPassword => Action is "password" or "grant";
+        public bool NeedsPassword => Action == "password" || Action == "grant" && Request?.IsBasicHomework != true;
     }
 
     public static Command Parse(string[] args)

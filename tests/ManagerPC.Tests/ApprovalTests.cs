@@ -48,6 +48,27 @@ public sealed class ApprovalTests : IDisposable
     }
 
     [Fact]
+    public void DirectStartCannotReplaceHomeworkResetBackoffOrGrantExport()
+    {
+        var h = Open();
+        var request = new GrantRequest(Guid.NewGuid(), GrantKind.Homework, 10, ["canva"], false);
+        for (int i = 0; i < 5; i++) h.Submit(General(), "wrong");
+        var retry = h.Status().RetryAt;
+        Assert.NotNull(retry);
+        Assert.Equal(GrantResult.Granted, h.Submit(request, ""));
+        Assert.Equal(AuditKind.HomeworkStarted, h.Audit()[0].Kind);
+        Assert.Equal(GrantResult.Duplicate, h.Submit(request, ""));
+        Assert.Equal(retry, h.Status().RetryAt);
+        var end = clock.Now.AddMinutes(10);
+        clock.Now = clock.Now.AddSeconds(10);
+        Assert.Equal(GrantResult.Invalid, Open().Submit(request with { Id = Guid.NewGuid() }, ""));
+        Assert.Equal(end, h.Status().Homework!.Deadline);
+        Assert.False(h.Status().Homework!.Export);
+        Assert.Equal(GrantResult.BadPassword, h.Submit(request with { Id = Guid.NewGuid(), Export = true }, ""));
+        Assert.Equal(clock.Now.AddSeconds(10), h.Status().RetryAt);
+    }
+
+    [Fact]
     public void RequestContractAndAuditExposeOnlyApprovalMetadata()
     {
         var request = General();

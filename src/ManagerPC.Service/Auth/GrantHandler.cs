@@ -59,10 +59,12 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
             return result;
         }
 
-        if (now.ToUnixTimeMilliseconds() < credential.RetryMs)
+        // Starting a restricted assignment neither verifies nor resets the parent's credentials.
+        bool selfStart = request.IsBasicHomework && string.IsNullOrEmpty(password);
+        if (!selfStart && now.ToUnixTimeMilliseconds() < credential.RetryMs)
             return Finish(GrantResult.Throttled, AuditKind.AuthenticationThrottled);
-        if (string.IsNullOrEmpty(password) || password.Length > 1024 ||
-            !SecretStore.Matches(password, credential.Salt, credential.Digest))
+        if (!selfStart && (string.IsNullOrEmpty(password) || password.Length > 1024 ||
+            !SecretStore.Matches(password, credential.Salt, credential.Digest)))
         {
             var failures = Math.Min(credential.Failures + 1, 11);
             var retry = now.AddSeconds(SecretStore.BackoffSeconds(failures));
@@ -70,13 +72,13 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
                 failures, retry.ToUnixTimeMilliseconds());
             return Finish(GrantResult.BadPassword, AuditKind.AuthenticationFailed);
         }
-        ledger.Execute("UPDATE credentials SET failures=0,retry_ms=0 WHERE id=1");
+        if (!selfStart) ledger.Execute("UPDATE credentials SET failures=0,retry_ms=0 WHERE id=1");
         if (!Apply(ledger, request, now, out var deadline))
             return Finish(GrantResult.Invalid, AuditKind.ApprovalRejected);
 
         ledger.Execute("INSERT INTO approvals(request_id,kind,expires_utc) VALUES ($p0,$p1,$p2)",
             id, request.Kind.ToString(), (object?)deadline?.ToString("O") ?? DBNull.Value);
-        return Finish(GrantResult.Granted, request.Kind == GrantKind.Cancel
+        return Finish(GrantResult.Granted, selfStart ? AuditKind.HomeworkStarted : request.Kind == GrantKind.Cancel
             ? AuditKind.ApprovalCancelled : AuditKind.ApprovalGranted);
     });
 
@@ -106,9 +108,9 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
         }
 
         var sites = loadSites();
-        // A grant request comes from the verified active child session.
-        var active = Current(ledger, now, sites, false);
-        if (request.Kind != GrantKind.Homework && active == null) return false;
+        // A second start must never replace or resume an existing assignment.
+        var active = Current(ledger, now, sites, request.Kind == GrantKind.Homework ? null : false);
+        if (request.Kind == GrantKind.Homework ? active != null : active == null) return false;
         if (selecting)
         {
             var chosen = sites.Where(s => s.Enabled && request.SiteIds.Contains(s.Id)).ToArray();

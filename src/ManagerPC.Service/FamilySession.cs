@@ -76,8 +76,12 @@ public sealed class FamilySession
     {
         lock (gate)
         {
-            Tick(active, true);
-            if (stopped || hold || Fault != null) return GrantResult.Invalid;
+            var state = Tick(active, true);
+            if (stopped || hold || (Fault != null && (request.Kind != GrantKind.Cancel || state.Homework == null)))
+                return GrantResult.Invalid;
+            // Without Chrome/app restrictions, unapproved homework would grant unrestricted PC time.
+            if (request.IsBasicHomework && string.IsNullOrEmpty(password) && state.Enforcing && !state.HomeworkLimit)
+                return GrantResult.Invalid;
             var result = grants.Submit(request, password);
             Tick(active);
             return result;
@@ -212,13 +216,15 @@ public sealed class FamilySession
                     }
                 }
             }
-            var g = grants.Status(parentConsole, now);
+            // Keep the saved time until enforcement succeeds and the child console is active again.
+            var g = grants.Status(Fault != null ? true : parentConsole, now);
             var homeworkNow = g.Homework?.PausedAt ?? now;
             var today = week[(int)date.DayOfWeek];
             var used = db.GetUsage(date) + pendingTicks / TimeSpan.TicksPerSecond;
             var remaining = DailyBudget.RemainingSeconds(today.Minutes * 60, g.ExtraSeconds, used);
             int window = today.SecondsLeft((int)now.ToOffset(TimeSpan.FromHours(9)).TimeOfDay.TotalSeconds);
-            var mode = SessionDecision.Evaluate(stopped, hold || !g.Configured || Fault != null, g.Homework?.Deadline, remaining, window > 0, homeworkNow);
+            var target = SessionDecision.Evaluate(stopped, hold || !g.Configured, g.Homework?.Deadline, remaining, window > 0, homeworkNow);
+            var mode = Fault == null ? target : OperatingMode.Waiting;
             long end = mode switch
             {
                 OperatingMode.Homework => (long)Math.Ceiling((g.Homework!.Deadline - homeworkNow).TotalSeconds),
@@ -234,7 +240,7 @@ public sealed class FamilySession
                 rules.Sites.Select(s => new SiteChoice(s.Id, s.Name, s.Enabled, s.AllowExport,
                     SiteRules.IsLittleFox(s) ? "항상 허용" : s.MicrophoneOrigins.Count > 0 ? "지정 주소" : "—")).ToArray(),
                 week.ToArray(), child, Enforcing || timed, Fault, g.ExtraSeconds, timed, CanChangeTimeLimit,
-                CanChangeHomeworkLimit && homeworkLimit && g.Configured, CanChangeHomeworkLimit);
+                CanChangeHomeworkLimit && homeworkLimit && g.Configured, CanChangeHomeworkLimit) { TargetMode = target };
         }
     }
     private void Persist(DateOnly date, DateTimeOffset now, bool endOfDay)

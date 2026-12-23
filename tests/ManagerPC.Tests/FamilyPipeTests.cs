@@ -39,6 +39,19 @@ public class FamilyPipeTests
             Assert.False(Assert.Single((await parent.Status()).Sites).AllowExport);
             await parent.Command(new { action = "exportCapability", site = "art", enabled = true });
             var req = new GrantRequest(Guid.NewGuid(), GrantKind.Homework, 10, ["art"], true);
+            var start = req with { Id = Guid.NewGuid(), Export = false };
+            await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "grant", request = start }));
+            await parent.Command(new { action = "homeworkLimit", enabled = true });
+            await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "grant", request = req }));
+            await child.Command(new { action = "grant", request = start });
+            Assert.Equal(OperatingMode.Homework, (await child.Status()).Mode);
+            foreach (var kind in new[] { GrantKind.Cancel, GrantKind.Extend, GrantKind.Shorten, GrantKind.General, GrantKind.ChangeSites })
+            {
+                var request = new GrantRequest(Guid.NewGuid(), kind, kind is GrantKind.Cancel or GrantKind.ChangeSites ? 0 : 1,
+                    kind == GrantKind.ChangeSites ? ["art"] : [], false);
+                await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "grant", request }));
+            }
+            await child.Command(new { action = "grant", password = "test", request = new GrantRequest(Guid.NewGuid(), GrantKind.Cancel, 0, [], false) });
             await child.Command(new { action = "grant", password = "test", request = req });
             Assert.True((await child.Status()).Homework!.Export);
             await parent.Command(new { action = "exportCapability", site = "art", enabled = false });

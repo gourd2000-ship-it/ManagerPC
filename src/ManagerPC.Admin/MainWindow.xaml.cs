@@ -231,12 +231,14 @@ public partial class MainWindow : Window
         "HomeworkLimitDisabled" => "숙제 제한 끄기",
         "ClockConfirmed" => "시계 확인",
         "PolicyError" => "정책 오류",
+        "AppCloseDenied" => "일부 앱 종료 권한 없음",
+        "HomeworkStarted" => "자녀 직접 시작",
         "General" => "일반 연장",
         "Homework" => "숙제",
         "ChangeSites" => "사이트 변경",
         "Extend" => "시간 연장",
         "Shorten" => "시간 단축",
-        "Cancel" => "숙제 취소",
+        "Cancel" => "숙제 완료",
         _ => s ?? "—"
     };
     async void LoadAudit(object sender, RoutedEventArgs e) => await Run(async () =>

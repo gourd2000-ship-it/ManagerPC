@@ -12,6 +12,7 @@ public partial class MainWindow : Window
     readonly FamilyClient client;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     readonly Warnings warnings = new();
+    readonly TransitionTrace trace = new(4102);
     SiteChoice[] available = [];
     bool refreshing, sending, managed, locked;
     readonly List<Window> covers = new();
@@ -52,14 +53,34 @@ public partial class MainWindow : Window
         Picker.Visibility = Kind.SelectedIndex is 1 or 2 ? Visibility.Visible : Visibility.Collapsed;
         Amount.Visibility = Kind.SelectedIndex is 2 or 5 ? Visibility.Collapsed : Visibility.Visible;
         foreach (CheckBox box in Choices.Children)
-            box.IsChecked = Kind.SelectedIndex == 2 && status?.Homework?.SiteIds.Contains(((SiteChoice)box.Tag).Id) == true;
+            box.IsChecked = Kind.SelectedIndex == 1 && available.Length == 1 ||
+                Kind.SelectedIndex == 2 && status?.Homework?.SiteIds.Contains(((SiteChoice)box.Tag).Id) == true;
         UpdateExport();
         Secret.Clear();
+        UpdateAction();
+    }
+    bool DirectStart => Kind.SelectedIndex == (int)GrantKind.Homework &&
+        status is { Homework: null } s && (!s.Enforcing || s.HomeworkLimit);
+    void UpdateAction()
+    {
+        var direct = DirectStart;
+        SecretLabel.Visibility = Secret.Visibility = direct ? Visibility.Collapsed : Visibility.Visible;
+        if (direct) Secret.Clear();
+        StartHint.Text = direct ? "숙제 중에는 일반 시간이 줄지 않아요. 연장하거나 일찍 끝내려면 부모 암호가 필요해요." :
+            Kind.SelectedIndex == 1 ? "부모 화면에서 숙제 전용 제한을 켜면 암호 없이 시작할 수 있어요." : "";
+        StartHint.Visibility = StartHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        Submit.Content = direct ? "숙제 시작" : (GrantKind)Kind.SelectedIndex switch
+        {
+            GrantKind.Cancel => "숙제 완료",
+            GrantKind.Extend => "숙제 시간 연장",
+            _ => "승인 요청"
+        };
+        Submit.IsEnabled = !sending && (direct || status?.RetryAt == null);
     }
     SiteChoice[] Selected() => Choices.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (SiteChoice)c.Tag).ToArray();
     void UpdateExport()
     {
-        Export.Visibility = Selected().Any(x => x.AllowExport) ? Visibility.Visible : Visibility.Collapsed;
+        Export.Visibility = Kind.SelectedIndex == 2 && Selected().Any(x => x.AllowExport) ? Visibility.Visible : Visibility.Collapsed;
         Export.IsChecked = false;
     }
     void Rebuild()
@@ -70,6 +91,7 @@ public partial class MainWindow : Window
             var check = new CheckBox { Content = site.Name, Tag = site };
             check.Checked += (_, _) => UpdateExport(); check.Unchecked += (_, _) => UpdateExport();
             Choices.Children.Add(check);
+            check.IsChecked = Kind.SelectedIndex == 1 && available.Length == 1;
         }
         Empty.Visibility = available.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateExport();
@@ -78,9 +100,12 @@ public partial class MainWindow : Window
     {
         if (refreshing) return;
         refreshing = true;
+        var stage = "read-status";
         try
         {
             var s = await client.Status();
+            stage = "render-status";
+            var prior = status;
             status = s;
             var studying = s.HomeworkLimit && s.Homework != null && !FamilyClient.Preview;
             managed = (s.Enforcing || studying) && !FamilyClient.Preview;
@@ -89,7 +114,9 @@ public partial class MainWindow : Window
                 s.HomeworkLimit && !s.Enforcing ? "숙제 중에만 제한" :
                 s.TimeLimitOnly ? "시간 제한 켜짐" : managed ? "서비스 연결됨" : "관찰 모드";
             Help.Text = managed && s.Mode == OperatingMode.Waiting ?
-                "다시 사용하려면 부모 승인이 필요해요. 계정을 바꾸려면 Ctrl + Alt + Del을 누르고 사용자 전환을 선택하세요." :
+                (s.Fault != null && s.Homework != null ? "숙제 시간이 멈췄어요. 부모 암호로 숙제를 끝낼 수 있어요. " :
+                s.HomeworkLimit && !s.Stopped && !s.ClockHold && s.Fault == null ? "숙제를 시작하거나 부모에게 일반 시간 추가를 요청하세요. " : "") +
+                "계정을 바꾸려면 Ctrl + Alt + Del을 누르고 사용자 전환을 선택하세요." :
                 studying ? "Chrome에서 승인된 학습 사이트만 사용할 수 있어요. 숙제가 끝나기 전에 저장하세요." :
                 managed ? "시간이 끝나면 앱이 닫힐 수 있으니 미리 저장하세요." : "현재는 앱과 브라우저를 제한하지 않습니다.";
             var next = s.Sites.Where(x => x.Enabled).ToArray();
@@ -105,13 +132,23 @@ public partial class MainWindow : Window
             if (alert.HasValue && managed) { System.Media.SystemSounds.Exclamation.Play(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
             Warning.Text = s.RetryAt != null ? $"암호 입력 대기 중 · {Math.Max(0, Math.Ceiling((s.RetryAt.Value - DateTimeOffset.UtcNow).TotalSeconds))}초" :
                 s.UntilEnd is > 0 and <= 10 ? $"{s.UntilEnd}초 뒤 종료됩니다." : s.UntilEnd is > 0 and <= 300 ? "작업을 저장하세요. 곧 시간이 끝나요." : "";
-            Form.IsEnabled = s.Configured && !s.Stopped && !s.ClockHold && s.RetryAt == null && s.Fault == null;
-            for (int i = 2; i < 6; i++) ((ComboBoxItem)Kind.Items[i]).IsEnabled = s.Homework != null;
-            if (s.Homework == null && Kind.SelectedIndex >= 2) Kind.SelectedIndex = 0;
+            Form.IsEnabled = s.Configured && !s.Stopped && !s.ClockHold && (s.Fault == null || s.Homework != null);
+            for (int i = 0; i < Kind.Items.Count; i++)
+                ((ComboBoxItem)Kind.Items[i]).IsEnabled = (s.Fault == null || i == (int)GrantKind.Cancel) &&
+                    (i == 0 || (i == 1 ? s.Homework == null : s.Homework != null));
+            if (s.Homework != null && (s.Fault != null || Kind.SelectedIndex == 1 || prior?.Homework == null))
+                Kind.SelectedIndex = (int)GrantKind.Cancel;
+            else if (s.Homework == null && (Kind.SelectedIndex >= 2 || prior == null))
+                Kind.SelectedIndex = available.Length > 0 && (s.HomeworkLimit || !s.Enforcing) ? 1 : 0;
+            UpdateAction();
+            stage = "lock";
             Lock(managed && s.Mode == OperatingMode.Waiting);
+            trace.Recovered();
+            if (trace.Enabled) trace.State(s, $"agent managed={managed} locked={locked} covers={covers.Count}");
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            if (trace.Enabled) trace.Error($"{stage} wasLocked={locked} lockRequested={managed}", ex);
             status = null; Form.IsEnabled = false; Connection.Text = "연결 끊김"; Mode.Text = "서비스를 확인해 주세요.";
             Description.Text = "연결을 다시 시도하고 있어요."; TimeLeft.Text = "—"; Warning.Text = "";
             Lock(managed);
@@ -121,7 +158,7 @@ public partial class MainWindow : Window
     async void Send(object sender, RoutedEventArgs e) => await SubmitAsync();
     public async Task SubmitAsync()
     {
-        if (sending || !Form.IsEnabled) return;
+        if (sending || !Form.IsEnabled || !Submit.IsEnabled) return;
         Message.Foreground = Brushes.DarkRed;
         sending = true; Submit.IsEnabled = false;
         try
@@ -132,16 +169,17 @@ public partial class MainWindow : Window
                 throw new InvalidOperationException("1분 이상의 시간을 입력하세요.");
             var selected = Picker.Visibility == Visibility.Visible ? Selected() : [];
             if (Picker.Visibility == Visibility.Visible && selected.Length == 0) throw new InvalidOperationException("사이트를 선택하세요.");
-            var password = Secret.Password; Secret.Clear();
-            if (password.Length == 0) throw new InvalidOperationException("부모 암호를 입력하세요.");
+            var password = DirectStart ? null : Secret.Password;
+            Secret.Clear();
+            if (password == "") throw new InvalidOperationException("부모 암호를 입력하세요.");
             var request = new GrantRequest(Guid.NewGuid(), kind, minutes, selected.Select(s => s.Id).ToArray(),
-                selected.Any(s => s.AllowExport) && Export.IsChecked == true);
+                kind == GrantKind.ChangeSites && selected.Any(s => s.AllowExport) && Export.IsChecked == true);
             await client.Command(new { action = "grant", password, request });
-            Kind.SelectedIndex = 0; Message.Foreground = Brushes.Teal; Message.Text = "승인 내용을 반영했습니다.";
+            Message.Foreground = Brushes.Teal; Message.Text = "승인 내용을 반영했습니다.";
         }
         catch (InvalidOperationException ex) { Message.Text = ex.Message; }
         catch (Exception) { Message.Text = "연결을 확인한 뒤 남은 시간을 확인하세요."; }
-        finally { Secret.Clear(); await RefreshAsync(); Submit.IsEnabled = true; sending = false; }
+        finally { Secret.Clear(); await RefreshAsync(); sending = false; UpdateAction(); }
     }
     void DisplayChanged(object? sender, EventArgs args) => Dispatcher.InvokeAsync(() => { if (locked) Cover(); });
     void ClearCovers() { var old = covers.ToArray(); covers.Clear(); foreach (var w in old) w.Close(); }
