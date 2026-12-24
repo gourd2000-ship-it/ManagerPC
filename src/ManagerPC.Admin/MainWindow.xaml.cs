@@ -260,6 +260,7 @@ public partial class MainWindow : Window
         "PolicyError" => "정책 오류",
         "AppCloseDenied" => "일부 앱 종료 권한 없음",
         "HomeworkStarted" => "자녀 직접 시작",
+        "HomeworkAdjusted" => "자녀 직접 변경",
         "General" => "일반 연장",
         "Homework" => "숙제",
         "ChangeSites" => "사이트 변경",

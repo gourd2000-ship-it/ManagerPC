@@ -71,20 +71,30 @@ public partial class MainWindow : Window
         Secret.Clear();
         UpdateAction();
     }
-    bool DirectStart => Kind.SelectedIndex == (int)GrantKind.Homework &&
-        status is { Homework: null } s && (!s.Enforcing || s.HomeworkLimit);
+    bool ChildAction => status != null && GrantRequest.CanChildManage((GrantKind)Kind.SelectedIndex, status);
     void UpdateAction()
     {
-        var direct = DirectStart;
+        var direct = ChildAction;
+        var kind = (GrantKind)Kind.SelectedIndex;
         SecretLabel.Visibility = Secret.Visibility = direct ? Visibility.Collapsed : Visibility.Visible;
         if (direct) Secret.Clear();
-        StartHint.Text = direct ? "숙제 중에는 일반 시간이 줄지 않아요. 연장하거나 일찍 끝내려면 부모 암호가 필요해요." :
-            Kind.SelectedIndex == 1 ? "부모 화면에서 숙제 전용 제한을 켜면 암호 없이 시작할 수 있어요." : "";
-        StartHint.Visibility = StartHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        Submit.Content = direct ? "숙제 시작" : (GrantKind)Kind.SelectedIndex switch
+        StartHint.Text = kind switch
         {
+            GrantKind.Homework or GrantKind.Extend when !direct => "숙제 전용 제한이 꺼져 있어 부모 암호가 필요해요.",
+            GrantKind.Homework => "숙제 중에는 일반 시간이 줄지 않아요. 남은 시간은 직접 조절할 수 있어요.",
+            GrantKind.Extend => "입력한 시간만큼 숙제 시간이 늘어나요.",
+            GrantKind.Shorten => "남은 시간 이상을 빼면 숙제가 바로 끝나요. 먼저 작업을 저장하세요.",
+            GrantKind.Cancel => "숙제를 끝내면 숙제용 Chrome 창이 닫혀요. 먼저 작업을 저장하세요.",
+            _ => ""
+        };
+        StartHint.Visibility = StartHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        Submit.IsDefault = kind != GrantKind.Cancel;
+        Submit.Content = kind switch
+        {
+            GrantKind.Homework when direct => "숙제 시작",
             GrantKind.Cancel => "숙제 완료",
             GrantKind.Extend => "숙제 시간 연장",
+            GrantKind.Shorten => "숙제 시간 단축",
             _ => "승인 요청"
         };
         Submit.IsEnabled = !sending && (direct || status?.RetryAt == null);
@@ -145,7 +155,7 @@ public partial class MainWindow : Window
                 s.TimeLimitOnly ? "시간 제한 켜짐" : managed ? "서비스 연결됨" : "관찰 모드";
             Help.Text = managed && s.Mode == OperatingMode.Waiting ?
                 (s.ClockHold && !s.Stopped && s.Fault == null ? "부모님께 Windows 날짜와 시간을 확인한 뒤 부모 관리에서 ‘시계 확인 후 보류 해제’를 눌러 달라고 하세요. " :
-                s.Fault != null && s.Homework != null ? "숙제 시간이 멈췄어요. 부모 암호로 숙제를 끝낼 수 있어요. " :
+                s.Fault != null && s.Homework != null ? "숙제 시간이 멈췄어요. ‘숙제 완료’를 눌러 끝낼 수 있어요. " :
                 s.HomeworkLimit && !s.Stopped && !s.ClockHold && s.Fault == null ? "숙제를 시작하거나 부모에게 일반 시간 추가를 요청하세요. " : "") +
                 "계정을 바꾸려면 Ctrl + Alt + Del을 누르고 사용자 전환을 선택하세요." :
                 studying ? "Chrome에서 승인된 학습 사이트만 사용할 수 있어요. 숙제가 끝나기 전에 저장하세요." :
@@ -167,7 +177,7 @@ public partial class MainWindow : Window
                 : $"오늘 남은 일반 시간 {s.Remaining / 60}분 {s.Remaining % 60}초");
             var alert = s.TimerPaused ? null : warnings.Update(s.UntilEnd);
             if (alert.HasValue && managed) { System.Media.SystemSounds.Exclamation.Play(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
-            Warning.Text = s.RetryAt != null ? $"암호 입력 대기 중 · {Math.Max(0, Math.Ceiling((s.RetryAt.Value - DateTimeOffset.UtcNow).TotalSeconds))}초" :
+            Warning.Text = s.RetryAt != null && !ChildAction ? $"암호 입력 대기 중 · {Math.Max(0, Math.Ceiling((s.RetryAt.Value - DateTimeOffset.UtcNow).TotalSeconds))}초" :
                 s.TimerPaused ? "" : s.UntilEnd is > 0 and <= 10 ? $"{s.UntilEnd}초 뒤 종료됩니다." : s.UntilEnd is > 0 and <= 300 ? "작업을 저장하세요. 곧 시간이 끝나요." : "";
             Form.IsEnabled = s.Configured && !s.Stopped && !s.ClockHold && (s.Fault == null || s.Homework != null);
             for (int i = 0; i < Kind.Items.Count; i++)
@@ -207,13 +217,13 @@ public partial class MainWindow : Window
                 throw new InvalidOperationException("1분 이상의 시간을 입력하세요.");
             var selected = Picker.Visibility == Visibility.Visible ? Selected() : [];
             if (Picker.Visibility == Visibility.Visible && selected.Length == 0) throw new InvalidOperationException("사이트를 선택하세요.");
-            var password = DirectStart ? null : Secret.Password;
+            var password = ChildAction ? null : Secret.Password;
             Secret.Clear();
             if (password == "") throw new InvalidOperationException("부모 암호를 입력하세요.");
             var request = new GrantRequest(Guid.NewGuid(), kind, minutes, selected.Select(s => s.Id).ToArray(),
                 kind == GrantKind.ChangeSites && selected.Any(s => s.AllowExport) && Export.IsChecked == true);
             await client.Command(new { action = "grant", password, request });
-            Message.Foreground = Brushes.Teal; Message.Text = "승인 내용을 반영했습니다.";
+            Message.Foreground = Brushes.Teal; Message.Text = password == null ? "숙제 설정을 반영했습니다." : "승인 내용을 반영했습니다.";
         }
         catch (InvalidOperationException ex) { Message.Text = ex.Message; }
         catch (Exception) { Message.Text = "연결을 확인한 뒤 남은 시간을 확인하세요."; }

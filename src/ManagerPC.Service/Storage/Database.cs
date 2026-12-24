@@ -8,7 +8,7 @@ public enum AuditKind
     ApprovalGranted, ApprovalCancelled, AuthenticationFailed, PolicyError,
     AuthenticationThrottled, ApprovalRejected, PasswordChanged, ManualStop, Resumed, ClockConfirmed,
     TimeLimitEnabled, TimeLimitDisabled, HomeworkLimitEnabled, HomeworkLimitDisabled,
-    HomeworkStarted, AppCloseDenied, BaseTimeRestarted
+    HomeworkStarted, AppCloseDenied, BaseTimeRestarted, HomeworkAdjusted
 }
 
 // The service owns the data directory. Callers never send a database path over IPC.

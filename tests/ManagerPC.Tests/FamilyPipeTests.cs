@@ -66,13 +66,24 @@ public class FamilyPipeTests
             await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "grant", request = req }));
             await child.Command(new { action = "grant", request = start });
             Assert.Equal(OperatingMode.Homework, (await child.Status()).Mode);
-            foreach (var kind in new[] { GrantKind.Cancel, GrantKind.Extend, GrantKind.Shorten, GrantKind.General, GrantKind.ChangeSites })
+            foreach (var kind in new[] { GrantKind.General, GrantKind.ChangeSites })
             {
-                var request = new GrantRequest(Guid.NewGuid(), kind, kind is GrantKind.Cancel or GrantKind.ChangeSites ? 0 : 1,
+                var request = new GrantRequest(Guid.NewGuid(), kind, kind == GrantKind.ChangeSites ? 0 : 1,
                     kind == GrantKind.ChangeSites ? ["art"] : [], false);
                 await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "grant", request }));
             }
-            await child.Command(new { action = "grant", password = "test", request = new GrantRequest(Guid.NewGuid(), GrantKind.Cancel, 0, [], false) });
+            Task Adjust(GrantKind kind, int minutes) => child.Command(new { action = "grant",
+                request = new GrantRequest(Guid.NewGuid(), kind, minutes, [], false) });
+            var end = (await child.Status()).Homework!.Deadline;
+            await Adjust(GrantKind.Extend, 10);
+            Assert.Equal(end.AddMinutes(10), (await child.Status()).Homework!.Deadline);
+            await Adjust(GrantKind.Shorten, 5);
+            Assert.Equal(end.AddMinutes(5), (await child.Status()).Homework!.Deadline);
+            await parent.Command(new { action = "homeworkLimit", enabled = false });
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Adjust(GrantKind.Extend, 10));
+            await Adjust(GrantKind.Cancel, 0);
+            Assert.Null((await child.Status()).Homework);
+            await parent.Command(new { action = "homeworkLimit", enabled = true });
             await child.Command(new { action = "grant", password = "test", request = req });
             Assert.True((await child.Status()).Homework!.Export);
             await parent.Command(new { action = "exportCapability", site = "art", enabled = false });

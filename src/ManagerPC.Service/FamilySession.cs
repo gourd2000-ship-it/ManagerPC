@@ -118,8 +118,7 @@ public sealed class FamilySession
             var state = Tick(active, true);
             if (stopped || hold || (Fault != null && (request.Kind != GrantKind.Cancel || state.Homework == null)))
                 return GrantResult.Invalid;
-            // Without Chrome/app restrictions, unapproved homework would grant unrestricted PC time.
-            if (request.IsBasicHomework && string.IsNullOrEmpty(password) && state.Enforcing && !state.HomeworkLimit)
+            if (request.AllowsNoPassword && string.IsNullOrEmpty(password) && !GrantRequest.CanChildManage(request.Kind, state))
                 return GrantResult.Invalid;
             var result = grants.Submit(request, password);
             Tick(active);

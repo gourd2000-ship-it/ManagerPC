@@ -112,7 +112,7 @@ public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool 
                 if (family != null) family.Password(secret); else handler.SetPassword(secret);
                 return """{"result":"Updated"}""";
             case { Action: "grant", Request: { } request } when !parent &&
-                (command.Password != null || request.IsBasicHomework):
+                (command.Password != null || request.AllowsNoPassword):
                 var password = command.Password ?? "";
                 return JsonSerializer.Serialize(new { result = family?.Grant(request, password) ?? handler.Submit(request, password) }, Json);
             default:

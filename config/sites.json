@@ -12,6 +12,30 @@
       "startUrl": "https://www.canva.com/", "enabled": false,
       "allowedUrls": ["https://www.canva.com/"],
       "microphoneOrigins": [], "allowExport": true
+    },
+    {
+      "id": "hancomtaja", "revision": 1, "name": "한컴타자연습",
+      "startUrl": "https://tt.hancomtaja.com/ko", "enabled": false,
+      "allowedUrls": ["https://tt.hancomtaja.com/ko"],
+      "microphoneOrigins": [], "allowExport": false
+    },
+    {
+      "id": "hancomgame", "revision": 1, "name": "한컴타자게임",
+      "startUrl": "https://www.hancomtaja.com/ko/game", "enabled": false,
+      "allowedUrls": [
+        "https://www.hancomtaja.com/ko/game",
+        "https://acidrain.hancomtaja.com/",
+        "https://wcs.hancomtaja.com/ko",
+        "https://lab.hancomtaja.com/",
+        "https://flipgame.hancomtaja.com/"
+      ],
+      "microphoneOrigins": [], "allowExport": false
+    },
+    {
+      "id": "phet", "revision": 1, "name": "PhET 수학·과학",
+      "startUrl": "https://phet.colorado.edu/ko/", "enabled": false,
+      "allowedUrls": ["https://phet.colorado.edu/ko/", "https://phet.colorado.edu/sims/html/"],
+      "microphoneOrigins": [], "allowExport": false
     }
   ]
 }

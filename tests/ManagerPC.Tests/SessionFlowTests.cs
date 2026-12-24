@@ -182,9 +182,8 @@ public class SessionFlowTests : IDisposable
         Assert.Equal(50, timed.Tick(true, parentConsole: false).UntilEnd);
         timed.Fault = "app access denied";
         var finish = new GrantRequest(Guid.NewGuid(), GrantKind.Cancel, 0, [], false);
-        Assert.Equal(GrantResult.BadPassword, timed.Grant(finish, ""));
-        Assert.NotNull(timed.Snapshot().Homework);
-        Assert.Equal(GrantResult.Granted, timed.Grant(finish with { Id = Guid.NewGuid() }, "test"));
+        Assert.Equal(GrantResult.Granted, timed.Grant(finish, ""));
+        Assert.Null(timed.Snapshot().Homework);
         Assert.Equal(OperatingMode.Waiting, timed.Snapshot().Mode);
         Assert.Equal(OperatingMode.General, timed.Snapshot().TargetMode);
         timed.Fault = null;

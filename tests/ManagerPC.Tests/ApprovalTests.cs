@@ -164,10 +164,10 @@ public sealed class ApprovalTests : IDisposable
     }
 
     [Fact]
-    public void AdjustmentsRequireAuthenticationAndCannotReviveExpiredHomework()
+    public void ChildCanAdjustTimeWithoutRevivingExpiredHomework()
     {
         var h = Open();
-        GrantResult Adjust(GrantKind kind, int minutes, string secret = Password) =>
+        GrantResult Adjust(GrantKind kind, int minutes, string secret = "") =>
             h.Submit(new(Guid.NewGuid(), kind, minutes, [], false), secret);
         Assert.Equal(GrantResult.Invalid, Adjust(GrantKind.Extend, 10));
         Assert.Equal(GrantResult.Granted, h.Submit(new(Guid.NewGuid(), GrantKind.Homework, 15, ["fox"], false), Password));
@@ -181,6 +181,32 @@ public sealed class ApprovalTests : IDisposable
         Assert.Equal(GrantResult.Granted, Adjust(GrantKind.Shorten, int.MaxValue));
         Assert.Null(h.Status().Homework);
         Assert.Equal(GrantResult.Invalid, Adjust(GrantKind.Extend, 5));
+    }
+
+    [Fact]
+    public void ChildAdjustmentsPreservePausePermissionsAndParentBackoff()
+    {
+        var h = Open();
+        Assert.Equal(GrantResult.Granted, h.Submit(new(Guid.NewGuid(), GrantKind.Homework, 10, ["canva"], true), Password));
+        var paused = h.Status(true).Homework!;
+        clock.Now = clock.Now.AddHours(1);
+        for (int i = 0; i < 5; i++) h.Submit(General(), "wrong");
+        var retry = h.Status().RetryAt;
+        Assert.NotNull(retry);
+        var extend = new GrantRequest(Guid.NewGuid(), GrantKind.Extend, 5, [], false);
+        Assert.Equal(GrantResult.Granted, h.Submit(extend, ""));
+        Assert.Equal(GrantResult.Duplicate, h.Submit(extend, ""));
+        Assert.Equal(GrantResult.Granted, h.Submit(new(Guid.NewGuid(), GrantKind.Shorten, 2, [], false), ""));
+        var adjusted = Open().Status().Homework!;
+        Assert.Equal(paused.PausedAt, adjusted.PausedAt);
+        Assert.Equal(paused.Deadline.AddMinutes(3), adjusted.Deadline);
+        Assert.Equal(paused.SiteIds, adjusted.SiteIds);
+        Assert.True(adjusted.Export);
+        Assert.Equal(clock.Now.AddMinutes(13), h.Status(false).Homework!.Deadline);
+        Assert.Equal(GrantResult.Granted, h.Submit(new(Guid.NewGuid(), GrantKind.Cancel, 0, [], false), ""));
+        Assert.Equal(3, h.Audit().Count(x => x.Kind == AuditKind.HomeworkAdjusted));
+        Assert.Equal(retry, h.Status().RetryAt);
+        Assert.Null(h.Status().Homework);
     }
 
     [Fact]

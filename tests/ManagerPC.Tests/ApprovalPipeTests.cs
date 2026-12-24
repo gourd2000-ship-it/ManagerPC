@@ -31,8 +31,11 @@ public sealed class ApprovalPipeTests : IDisposable
         Assert.False(command.Parent);
         Assert.True(command.NeedsPassword);
         Assert.False(ApprovalConsole.Parse(["homework", "10", "fox"]).NeedsPassword);
-        Assert.True(ApprovalConsole.Parse(["extend", "10"]).NeedsPassword);
-        Assert.True(ApprovalConsole.Parse(["cancel"]).NeedsPassword);
+        Assert.False(ApprovalConsole.Parse(["extend", "10"]).NeedsPassword);
+        Assert.False(ApprovalConsole.Parse(["shorten", "5"]).NeedsPassword);
+        Assert.False(ApprovalConsole.Parse(["cancel"]).NeedsPassword);
+        Assert.True(ApprovalConsole.Parse(["general", "10"]).NeedsPassword);
+        Assert.True(ApprovalConsole.Parse(["sites", "fox"]).NeedsPassword);
         Assert.Equal(GrantKind.Homework, command.Request!.Kind);
         Assert.True(command.Request.Export);
         Assert.Equal(["fox", "canva"], command.Request.SiteIds);

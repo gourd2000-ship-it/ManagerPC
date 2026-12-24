@@ -62,11 +62,11 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
             return result;
         }
 
-        // Starting a restricted assignment neither verifies nor resets the parent's credentials.
-        bool selfStart = request.IsBasicHomework && string.IsNullOrEmpty(password);
-        if (!selfStart && now.ToUnixTimeMilliseconds() < credential.RetryMs)
+        // Child actions do not verify credentials or reset the parent's retry delay.
+        bool childAction = request.AllowsNoPassword && string.IsNullOrEmpty(password);
+        if (!childAction && now.ToUnixTimeMilliseconds() < credential.RetryMs)
             return Finish(GrantResult.Throttled, AuditKind.AuthenticationThrottled);
-        if (!selfStart && (string.IsNullOrEmpty(password) || password.Length > 1024 ||
+        if (!childAction && (string.IsNullOrEmpty(password) || password.Length > 1024 ||
             !SecretStore.Matches(password, credential.Salt, credential.Digest)))
         {
             var failures = Math.Min(credential.Failures + 1, 11);
@@ -75,14 +75,19 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
                 failures, retry.ToUnixTimeMilliseconds());
             return Finish(GrantResult.BadPassword, AuditKind.AuthenticationFailed);
         }
-        if (!selfStart) ledger.Execute("UPDATE credentials SET failures=0,retry_ms=0 WHERE id=1");
+        if (!childAction) ledger.Execute("UPDATE credentials SET failures=0,retry_ms=0 WHERE id=1");
         if (!Apply(ledger, request, now, out var deadline))
             return Finish(GrantResult.Invalid, AuditKind.ApprovalRejected);
 
         ledger.Execute("INSERT INTO approvals(request_id,kind,expires_utc) VALUES ($p0,$p1,$p2)",
             id, request.Kind.ToString(), (object?)deadline?.ToString("O") ?? DBNull.Value);
-        return Finish(GrantResult.Granted, selfStart ? AuditKind.HomeworkStarted : request.Kind == GrantKind.Cancel
-            ? AuditKind.ApprovalCancelled : AuditKind.ApprovalGranted);
+        return Finish(GrantResult.Granted, request.Kind switch
+        {
+            GrantKind.Homework when childAction => AuditKind.HomeworkStarted,
+            _ when childAction => AuditKind.HomeworkAdjusted,
+            GrantKind.Cancel => AuditKind.ApprovalCancelled,
+            _ => AuditKind.ApprovalGranted
+        });
     });
 
     private static string Day(DateTimeOffset now) => DailyBudget.KoreaDate(now).ToString("O", CultureInfo.InvariantCulture);
@@ -104,16 +109,16 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
                 """, Day(now), request.Minutes * 60L);
             return true;
         }
+        var sites = loadSites();
+        // Only the session monitor can resume a paused assignment.
+        var active = Current(ledger, now, sites, null);
+        if (request.Kind == GrantKind.Homework ? active != null : active == null) return false;
         if (request.Kind == GrantKind.Cancel)
         {
             Save(ledger, null);
             return true;
         }
 
-        var sites = loadSites();
-        // A second start must never replace or resume an existing assignment.
-        var active = Current(ledger, now, sites, request.Kind == GrantKind.Homework ? null : false);
-        if (request.Kind == GrantKind.Homework ? active != null : active == null) return false;
         if (selecting)
         {
             var chosen = sites.Where(s => s.Enabled && request.SiteIds.Contains(s.Id)).ToArray();
@@ -121,15 +126,16 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
                 (request.Export && !chosen.Any(s => s.AllowExport)) || SiteRules.Validate(chosen).Count != 0)
                 return false;
             deadline = request.Kind == GrantKind.ChangeSites ? active!.Deadline : now.AddMinutes(request.Minutes);
-            Save(ledger, new(deadline.Value, chosen.ToDictionary(s => s.Id, Fingerprint), request.Export));
+            Save(ledger, new(deadline.Value, chosen.ToDictionary(s => s.Id, Fingerprint), request.Export, active?.PausedAt));
             return true;
         }
 
         var minutes = request.Kind == GrantKind.Extend ? request.Minutes : -request.Minutes;
-        if (minutes > (DateTimeOffset.MaxValue - active!.Deadline).TotalMinutes) return false;
-        deadline = minutes <= -(active.Deadline - now).TotalMinutes
-            ? now : active.Deadline.AddMinutes(minutes);
-        Save(ledger, deadline > now ? active with { Deadline = deadline.Value } : null);
+        var reference = active!.PausedAt ?? now;
+        if (minutes > (DateTimeOffset.MaxValue - active.Deadline).TotalMinutes) return false;
+        deadline = minutes <= -(active.Deadline - reference).TotalMinutes
+            ? reference : active.Deadline.AddMinutes(minutes);
+        Save(ledger, deadline > reference ? active with { Deadline = deadline.Value } : null);
         return true;
     }
 

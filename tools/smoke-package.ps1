@@ -2,6 +2,7 @@
 param([Parameter(Mandatory)][string]$Folder)
 $ErrorActionPreference='Stop'
 $base=(Resolve-Path -LiteralPath $Folder).Path
+$expectedIds = (Get-Content -LiteralPath "$base\config\sites.json" -Raw -Encoding UTF8 | ConvertFrom-Json).sites.id
 $info=New-Object System.Diagnostics.ProcessStartInfo
 $info.FileName="$base\Service\ManagerPC.Service.exe"
 $info.Arguments='--preview'
@@ -28,7 +29,8 @@ try {
             $size=$reader.ReadInt32()
             if($size -lt 1 -or $size -gt 65536){throw 'Bad response length'}
             $result=[Text.Encoding]::UTF8.GetString($reader.ReadBytes($size)) | ConvertFrom-Json
-            if($result.enforcing -ne $false -or $result.configured -ne $false -or $result.sites.Count -ne 2 -or $result.mode -ne 'Waiting'){throw 'Unexpected preview state'}
+            if($result.enforcing -ne $false -or $result.configured -ne $false -or $result.mode -ne 'Waiting'){throw 'Unexpected preview state'}
+            if(Compare-Object $expectedIds $result.sites.id){throw 'Preview sites differ from the packaged configuration'}
             "$role preview channel OK"
         }finally{$client.Dispose()}
     }
