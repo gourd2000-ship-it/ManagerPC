@@ -6,19 +6,23 @@ using Microsoft.Win32.SafeHandles;
 
 namespace ManagerPC.Service.Windows;
 
-// Modern Standby may run background work while the display is off. Track display transitions
-// even when the service timer never gets a chance to poll between screen-off and screen-on.
+// Modern Standby can run background work. Count the union of screen-off and lid-closed
+// intervals, including transitions that happen entirely between two service polls.
 internal sealed class DisplayClock(Func<long> readAwake)
 {
     private readonly object gate = new();
+    private bool displayOn = true, lidClosed;
     private long? offAt;
     private long excluded;
+    public (bool DisplayOn, bool LidClosed) State { get { lock (gate) return (displayOn, lidClosed); } }
     public bool On { get { lock (gate) return !offAt.HasValue; } }
-    public void Set(bool on)
+    public void Set(bool? on = null, bool? closed = null)
     {
         lock (gate)
         {
-            if (!on) offAt ??= readAwake();
+            displayOn = on ?? displayOn;
+            lidClosed = closed ?? lidClosed;
+            if (!displayOn || lidClosed) offAt ??= readAwake();
             else if (offAt is long start)
             {
                 excluded += Math.Max(0, readAwake() - start);
@@ -101,10 +105,6 @@ public sealed class WindowsSession : IDisposable
             return (id, false);
         }
     }
-    // The display signal is aggregate. A closed lid must not override an active external screen.
-    public static bool Charge(bool child, bool unlocked, bool displayOn, bool lidClosed) =>
-        child && unlocked && displayOn;
-
     static readonly Guid Display = new("6FE69556-704A-47A0-8F24-C28D936FDA47");
     static readonly Guid Lid = new("BA3E0F4D-B817-4094-A2D1-D56379E6A0F3");
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -115,9 +115,14 @@ public sealed class WindowsSession : IDisposable
     readonly Notify callback;
     readonly nint display, lid;
     readonly DisplayClock displayClock = new(AwakeTicks);
-    volatile bool lidClosed;
     public long DisplayAwakeTicks() => displayClock.Ticks();
-    public bool Active(int? child) => Charge(child != null, child.HasValue && Unlocked(child.Value), displayClock.On, lidClosed);
+    public static bool Charge(bool child, bool unlocked, bool displayOn, bool lidClosed) =>
+        child && unlocked && displayOn && !lidClosed;
+    public bool Active(int? child)
+    {
+        var (on, closed) = displayClock.State;
+        return Charge(child.HasValue, child is int id && Unlocked(id), on, closed);
+    }
     public WindowsSession()
     {
         callback = (_, kind, pointer) =>
@@ -126,12 +131,12 @@ public sealed class WindowsSession : IDisposable
             {
                 var setting = Marshal.PtrToStructure<Guid>(pointer);
                 int value = Marshal.ReadInt32(pointer, 20);
-                if (setting == Display)
+                try
                 {
-                    try { displayClock.Set(value != 0); }
-                    catch (Win32Exception) { return 1; }
+                    if (setting == Display) displayClock.Set(on: value != 0);
+                    if (setting == Lid) displayClock.Set(closed: value == 0);
                 }
-                if (setting == Lid) lidClosed = value == 0;
+                catch (Win32Exception) { return 1; }
             }
             return 0;
         };

@@ -370,6 +370,104 @@ public class SessionFlowTests : IDisposable
         Assert.False(state.ClockHold);
     }
     [Fact]
+    public void ExhaustedDayUnlocksInStandbyAndTimeSyncDoesNotRelockOrSpendNewBudget()
+    {
+        var yesterday = clock.Day;
+        var week = Week.Uniform(65, 0, 1440);
+        week[(int)yesterday.DayOfWeek] = new(60, 0, 1440);
+        session.Schedule(week);
+        db.AddUsage(yesterday, 3600);
+        long visible = 0;
+        var timed = new FamilySession(db, folder.FullName, clock)
+            { AllowTimeLimit = true, AwakeTicks = () => visible };
+        timed.SetTimeLimit(true);
+        Assert.Equal(OperatingMode.Waiting, timed.Tick(true, parentConsole: false).Mode);
+        timed.Tick(false, parentConsole: false);
+        Advance(30 + 3998); // 01:06:38, with the screen still off
+        var midnight = timed.Snapshot();
+        Assert.Equal(OperatingMode.General, midnight.TargetMode);
+        Assert.True(midnight.TimerPaused);
+        Assert.Equal(3900, midnight.Remaining);
+
+        Advance(1);
+        clock.Utc = clock.Utc.AddMilliseconds(-1564);
+        var synced = timed.Tick(false, parentConsole: false);
+        Assert.False(synced.ClockHold);
+        Assert.Equal(OperatingMode.General, synced.Mode);
+        Advance(420);
+        var wake = timed.Tick(true, parentConsole: false);
+        Assert.Equal(OperatingMode.General, wake.TargetMode);
+        Assert.False(wake.TimerPaused);
+        Assert.Equal(3900, wake.Remaining);
+        Assert.Equal(0, wake.UsedSeconds);
+        Advance(12);
+        visible += TimeSpan.FromSeconds(12).Ticks;
+        Assert.Equal(3888, timed.Tick(false, true).Remaining);
+        Assert.Equal(3600, db.GetUsage(yesterday));
+        Assert.Equal(3888, Open().Tick(true).Remaining);
+    }
+
+    [Theory]
+    [InlineData(1, -20)]
+    [InlineData(5, -6)]
+    [InlineData(1, 180)]
+    public void ClockProtectionStillAppliesDuringStandbyAndAcrossMidnight(int elapsed, int correction)
+    {
+        var timed = new FamilySession(db, folder.FullName, clock) { AwakeTicks = () => 0 };
+        timed.Tick(false);
+        Advance(elapsed);
+        clock.Utc = clock.Utc.AddSeconds(correction);
+        Assert.True(timed.Tick(false).ClockHold);
+        Advance(3600);
+        Assert.True(timed.Tick(false).ClockHold);
+        Assert.True(Open().Tick(true).ClockHold);
+    }
+
+    [Fact]
+    public void ParentConsoleAloneDoesNotEnableStandbyTolerance()
+    {
+        long awake = 0;
+        var timed = new FamilySession(db, folder.FullName, clock) { AwakeTicks = () => awake };
+        timed.Tick(false, parentConsole: true);
+        Advance(1);
+        awake += TimeSpan.TicksPerSecond;
+        clock.Utc = clock.Utc.AddMilliseconds(-1564);
+        Assert.True(timed.Tick(false, parentConsole: true).ClockHold);
+    }
+
+    [Fact]
+    public void StandbyCorrectionCannotReopenYesterday()
+    {
+        var timed = new FamilySession(db, folder.FullName, clock) { AwakeTicks = () => 0 };
+        Advance(30);
+        timed.Tick(false);
+        Advance(1);
+        clock.Utc = clock.Utc.AddMilliseconds(-1564);
+        Assert.True(timed.Tick(false).ClockHold);
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(121, true)]
+    public void TimeSyncToleranceAfterWakeIsBrief(int seconds, bool expectHold)
+    {
+        long awake = 0;
+        var timed = new FamilySession(db, folder.FullName, clock) { AwakeTicks = () => awake };
+        timed.Tick(true);
+        Advance(3600);
+        Assert.Equal(60, timed.Tick(true).Remaining);
+        Advance(seconds);
+        awake += TimeSpan.FromSeconds(seconds).Ticks;
+        timed.Tick(true);
+        Advance(1);
+        awake += TimeSpan.TicksPerSecond;
+        clock.Utc = clock.Utc.AddMilliseconds(-1564);
+        var synced = timed.Tick(true);
+        Assert.Equal(expectHold, synced.ClockHold);
+        if (!expectHold) Assert.Equal(58, synced.Remaining);
+    }
+
+    [Fact]
     public void ClockRollbackHoldPersistsAcrossTinyBackwardsJumps()
     {
         session.Tick(true);

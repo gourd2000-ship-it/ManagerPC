@@ -144,7 +144,8 @@ public partial class MainWindow : Window
                 s.HomeworkLimit && !s.Enforcing ? "숙제 중에만 제한" :
                 s.TimeLimitOnly ? "시간 제한 켜짐" : managed ? "서비스 연결됨" : "관찰 모드";
             Help.Text = managed && s.Mode == OperatingMode.Waiting ?
-                (s.Fault != null && s.Homework != null ? "숙제 시간이 멈췄어요. 부모 암호로 숙제를 끝낼 수 있어요. " :
+                (s.ClockHold && !s.Stopped && s.Fault == null ? "부모님께 Windows 날짜와 시간을 확인한 뒤 부모 관리에서 ‘시계 확인 후 보류 해제’를 눌러 달라고 하세요. " :
+                s.Fault != null && s.Homework != null ? "숙제 시간이 멈췄어요. 부모 암호로 숙제를 끝낼 수 있어요. " :
                 s.HomeworkLimit && !s.Stopped && !s.ClockHold && s.Fault == null ? "숙제를 시작하거나 부모에게 일반 시간 추가를 요청하세요. " : "") +
                 "계정을 바꾸려면 Ctrl + Alt + Del을 누르고 사용자 전환을 선택하세요." :
                 studying ? "Chrome에서 승인된 학습 사이트만 사용할 수 있어요. 숙제가 끝나기 전에 저장하세요." :

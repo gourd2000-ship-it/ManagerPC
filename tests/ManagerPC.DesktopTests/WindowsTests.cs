@@ -13,11 +13,14 @@ namespace ManagerPC.DesktopTests;
 
 public class WindowsTests
 {
-    // Rendering the views can take several seconds. Keep the usage clock fixed during UI assertions.
+    // Rendering the views can take several seconds. Advance only between UI assertions.
     private sealed class ViewClock : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => new(2026, 12, 23, 14, 22, 19, TimeSpan.Zero);
-        public override long GetTimestamp() => 0;
+        public int ElapsedSeconds;
+        public int CorrectionMs;
+        public override DateTimeOffset GetUtcNow() => new DateTimeOffset(2026, 12, 23, 14, 22, 19, TimeSpan.Zero)
+            .AddSeconds(ElapsedSeconds).AddMilliseconds(CorrectionMs);
+        public override long GetTimestamp() => ElapsedSeconds * TimestampFrequency;
     }
     [Fact]
     public async Task SetupThroughHomeworkAndRevokeUsingRealViews()
@@ -67,7 +70,7 @@ public class WindowsTests
         db.Initialize();
         var clock = new ViewClock();
         db.AddUsage(DailyBudget.KoreaDate(clock.GetUtcNow()), 401);
-        var family = new FamilySession(db, folder.FullName, clock) { AllowTimeLimit = true };
+        var family = new FamilySession(db, folder.FullName, clock) { AllowTimeLimit = true, AwakeTicks = () => 0 };
         family.Schedule(Week.Uniform(3, 0, 1440));
         family.Import(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "sites.json")));
         var suffix = Guid.NewGuid().ToString();
@@ -218,6 +221,34 @@ public class WindowsTests
             family.Fault = null;
             await agent.RefreshAsync();
             Assert.False(agent.Topmost);
+
+            // A closed laptop can receive its next day's allowance and a UTC correction
+            // before the same child window gets another chance to refresh.
+            family.Stop(true);
+            family.Stop(false);
+            var days = Week.Uniform(65, 0, 1440);
+            days[(int)DayOfWeek.Wednesday] = new(3, 0, 1440);
+            family.Schedule(days);
+            family.Tick(false, parentConsole: false);
+            await agent.RefreshAsync();
+            Assert.True(agent.Topmost);
+            Assert.Equal("승인 대기", ((TextBlock)agent.FindName("Mode")).Text);
+            clock.ElapsedSeconds = 6000;
+            family.Tick(false, parentConsole: false);
+            clock.ElapsedSeconds++;
+            clock.CorrectionMs = -1564;
+            family.Snapshot();
+            family.Tick(true, parentConsole: false);
+            await agent.RefreshAsync();
+            Assert.False(agent.Topmost);
+            Assert.Equal(WindowStyle.SingleBorderWindow, agent.WindowStyle);
+            Assert.Equal("일반 사용", ((TextBlock)agent.FindName("Mode")).Text);
+            Assert.Equal("01:05:00", ((TextBlock)agent.FindName("TimeLeft")).Text);
+            Assert.True(kind.IsEnabled);
+            kind.SelectedIndex = (int)GrantKind.Homework;
+            Assert.All(choices, box => Assert.True(box.IsEnabled));
+            choices[0].IsChecked = true;
+            Assert.True(choices[0].IsChecked);
             family.Stop(true);
             await agent.RefreshAsync();
             Assert.True(agent.Topmost);
@@ -225,6 +256,17 @@ public class WindowsTests
             family.SetTimeLimit(false);
             await agent.RefreshAsync();
             Assert.False(agent.Topmost);
+            family.Stop(false);
+            family.SetTimeLimit(true);
+            clock.CorrectionMs -= 20000;
+            await agent.RefreshAsync();
+            Assert.True(agent.Topmost);
+            Assert.False(kind.IsEnabled);
+            Assert.Contains("시계 확인 후 보류 해제", ((TextBlock)agent.FindName("Help")).Text);
+            family.ConfirmClock();
+            await agent.RefreshAsync();
+            Assert.False(agent.Topmost);
+            Assert.True(kind.IsEnabled);
             foreach (var window in new Window[] { agent, admin })
             {
                 window.Measure(new Size(window.Width, window.Height));

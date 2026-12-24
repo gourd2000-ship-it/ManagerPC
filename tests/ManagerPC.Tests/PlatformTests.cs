@@ -128,11 +128,40 @@ public class PlatformTests
         finally { Registry.CurrentUser.DeleteSubKeyTree(path, false); }
     }
     [Fact]
-    public void ClosingLidWithExternalDisplayStaysActive()
+    public void ChargingRequiresAnUnlockedChildWithDisplayOnAndLidOpen()
     {
-        Assert.True(WindowsSession.Charge(true, true, true, true));
-        Assert.False(WindowsSession.Charge(true, true, false, true));
+        Assert.True(WindowsSession.Charge(true, true, true, false));
+        Assert.False(WindowsSession.Charge(true, true, true, true));
+        Assert.False(WindowsSession.Charge(true, true, false, false));
         Assert.False(WindowsSession.Charge(false, true, true, false));
         Assert.False(WindowsSession.Charge(true, false, true, false));
+    }
+
+    [Fact]
+    public void ClosingLidPausesEvenWithExternalDisplayAndOverlappingPowerEvents()
+    {
+        long awake = 10;
+        var display = new DisplayClock(() => awake);
+        display.Set(closed: true);
+        awake += 50;
+        display.Set(on: true);
+        Assert.False(display.On);
+        Assert.Equal(10, display.Ticks());
+        display.Set(on: false);
+        awake += 12;
+        display.Set(closed: false);
+        Assert.False(display.On);
+        awake += 9;
+        display.Set(on: true);
+        Assert.True(display.On);
+        awake += 3;
+        Assert.Equal(13, display.Ticks());
+
+        display.Set(closed: true);
+        awake += 100;
+        display.Set(closed: true);
+        display.Set(closed: false);
+        Assert.Equal(13, display.Ticks());
+        Assert.True(display.On);
     }
 }

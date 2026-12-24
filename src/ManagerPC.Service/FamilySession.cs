@@ -23,6 +23,7 @@ public sealed class FamilySession
     private SiteConfiguration rules;
     private bool stopped, hold, active, initialized, timeLimit, homeworkLimit;
     private long lastStamp, pendingTicks, lastAwake;
+    private long? lastStandbyStamp;
     public Func<long>? AwakeTicks { get; init; }
     private DateTimeOffset lastUtc, checkpoint;
     private FamilyStatus? previous;
@@ -228,6 +229,21 @@ public sealed class FamilySession
         }
     }
     public FamilyStatus Snapshot() { lock (gate) return Tick(active); }
+    private bool ClockChanged(long stamp, TimeSpan delta, TimeSpan elapsed, bool dateReversed)
+    {
+        if (dateReversed) return true;
+        if (!initialized) return delta < TimeSpan.Zero || delta.TotalDays > 2;
+        var skew = elapsed - delta;
+        if (Math.Abs(skew.TotalSeconds) > 120) return true;
+        if (delta >= TimeSpan.Zero) return false;
+
+        // Windows can step UTC back when synchronizing in Modern Standby or soon after
+        // wake. Bound the actual correction (including elapsed time), not just the UTC step.
+        return lastStandbyStamp is not long standby ||
+            clock.GetElapsedTime(standby, stamp) > TimeSpan.FromMinutes(2) ||
+            skew > TimeSpan.FromSeconds(5);
+    }
+
     public FamilyStatus Tick(bool isActive, bool flush = false, bool? parentConsole = null)
     {
         lock (gate)
@@ -240,21 +256,17 @@ public sealed class FamilySession
             var date = DailyBudget.KoreaDate(now);
             var oldDate = DailyBudget.KoreaDate(lastUtc);
             bool rollover = date != oldDate;
-            if (!hold && (delta < TimeSpan.Zero || date < oldDate ||
-                (initialized && Math.Abs((delta - elapsed).TotalSeconds) > 120) ||
-                (!initialized && delta.TotalDays > 2)))
+            var visible = AwakeTicks != null && initialized
+                ? TimeSpan.FromTicks(Math.Clamp(awake - lastAwake, 0, Math.Max(0, elapsed.Ticks)))
+                : elapsed;
+            var suspended = elapsed - visible > TimeSpan.FromMilliseconds(100);
+            if (suspended) lastStandbyStamp = stamp;
+            if (!hold && ClockChanged(stamp, delta, elapsed, date < oldDate))
             {
                 hold = true; Set("hold", "1");
             }
-            var sleep = TimeSpan.Zero;
-            if (AwakeTicks != null && initialized)
-            {
-                var visible = TimeSpan.FromTicks(Math.Clamp(awake - lastAwake, 0, Math.Max(0, elapsed.Ticks)));
-                // Ignore normal clock resolution differences. Only compensate a running assignment.
-                if (!hold && previous?.Homework is { PausedAt: null } && elapsed - visible > TimeSpan.FromMilliseconds(100))
-                    sleep = elapsed - visible;
-                elapsed = visible;
-            }
+            var sleep = !hold && suspended && previous?.Homework is { PausedAt: null }
+                ? elapsed - visible : TimeSpan.Zero;
             // Only the session monitor can confirm a locked child or an unlocked return.
             // Reads (including a status request racing resume) preserve the current pause.
             bool? pause = Fault != null || parentConsole == true ? true :
@@ -262,8 +274,8 @@ public sealed class FamilySession
             var g = grants.Status(pause, now, sleep);
             var charge = initialized && active && previous?.Mode == OperatingMode.General && !hold;
             // A sleep interval may span midnight. Split the awake interval only once.
-            var beforeBoundary = rollover ? TimeSpan.FromDays(1) - lastUtc.ToOffset(TimeSpan.FromHours(9)).TimeOfDay : elapsed;
-            var beforeTicks = Math.Min(elapsed.Ticks, beforeBoundary.Ticks);
+            var beforeBoundary = rollover ? TimeSpan.FromDays(1) - lastUtc.ToOffset(TimeSpan.FromHours(9)).TimeOfDay : visible;
+            var beforeTicks = Math.Min(visible.Ticks, beforeBoundary.Ticks);
             long chargedTicks = 0;
             if (charge)
             {
@@ -285,7 +297,7 @@ public sealed class FamilySession
                     if (today.Contains(0))
                     {
                         var left = DailyBudget.RemainingSeconds(daily, g.ExtraSeconds, saved.BaseUsed, saved.ExtraUsed);
-                        pendingTicks = Math.Min(Math.Min(sinceMidnight.Ticks, Math.Max(0, elapsed.Ticks - beforeTicks)),
+                        pendingTicks = Math.Min(Math.Min(sinceMidnight.Ticks, Math.Max(0, visible.Ticks - beforeTicks)),
                             TimeSpan.FromSeconds(Math.Min(left, today.SecondsLeft(0))).Ticks);
                     }
                 }
