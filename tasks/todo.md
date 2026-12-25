@@ -2,7 +2,7 @@
 
 [PRD](../PRD.md) · [제작 방향](plan.md) · [설계 원문](../managerpc_v2_2_brave_chrome.md)
 
-**전체 구조 9개 → 공통 기능 14개 → 개별 기능 12개** 순서로 총 35개를 진행한다. [구조 검증 현황](../docs/structure-status.md)과 [공통 기능 현황](../docs/common-progress.md)에 실기 검증과 자동 시험을 구분한다.
+**전체 구조 9개 → 공통 기능 14개 → 개별 기능 12개** 순서로 기존 35개를 진행한다. [구조 검증 현황](../docs/structure-status.md)과 [공통 기능 현황](../docs/common-progress.md)에 실기 검증과 자동 시험을 구분한다. [Windows 11 Education 설치 개선 6개](#education-install)는 별도 제안이다.
 
 ## 현재 진행 상황
 
@@ -268,3 +268,54 @@ dotnet run --project .\src\ManagerPC.Service\ManagerPC.Service.csproj -- --simul
   - 예상 파일 — `docs/acceptance/pc2.md`, `docs/release.md`
 
 > **C12 이후 점검** — 개별 기능 통과 · 두 기기 인수표와 복구 결과, 기기 간 독립성을 확인한다.
+
+<a id="education-install"></a>
+
+## 4. Windows 11 Education 설치 개선 (I01–I06)
+
+2026-12-25 · [PRD R08 및 현재 코드 설치 순서](../PRD.md#r08) · A02, C10, C12 연계
+
+**이 PC에서 먼저 할 일** — I01로 배포 ZIP을 준비하고 I02에서 부모 등록을 확인한다. I03–I06은 다음 배포를 위한 개선이다. 현재 빌드 26300과 Education SKU 121은 기존 판정을 통과하므로 최소 빌드 번호와 SKU 목록을 변경할 필요가 없다.
+
+### P0 · 현재 버전 설치
+
+- [ ] **I01 · 커밋을 확인할 수 있는 Windows x64 패키지 확보** (S) · R08.1, AT12
+  - 선행 없음. 기준 커밋은 조사 당시 `main`의 `ae0b19a`다. 최신판을 만들 때는 원격 커밋을 다시 확인하고 빌드한 커밋을 기록한다.
+  - 해당 빌드의 ZIP과 해시가 있으면 대조한다. 없으면 Windows 빌드 환경에 [global.json](../global.json)과 호환되는 SDK를 준비하고 저장소 루트에서 아래 명령을 실행한다. 10.0.4xx만 설치된 경우에도 SDK 선택에 실패할 수 있다.
+
+    ```powershell
+    dotnet --version
+    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\package.ps1
+    ```
+
+  - 완료 기준 — [패키지 도구](../tools/package.ps1)의 기본 미리보기 통신·종료 점검이 성공한다. ZIP을 새 폴더에 풀어 Admin·Agent·Service 실행 파일, 서비스의 `sites.json`, `tools`, 설치·점검·복구 명령을 확인한다. 빌드 폴더만 남거나 점검이 실패하면 배포하지 않는다.
+
+- [ ] **I02 · Education에서 신규 부모 등록과 관찰 모드 확인** (S) · 선행 I01 · R08.4–5, AT13
+  - 압축을 푼 폴더에서 `check-pc.cmd`로 플랫폼과 관리 상태를 다시 확인한다. 부모 관리자 계정에서 `install.cmd`를 열고 앱 전용 암호를 직접 입력한 뒤 같은 계정으로 권한을 승인한다.
+  - 완료 기준 — `Get-Service ManagerPC | Select-Object Status,StartType` 결과가 `Running`, `Automatic`이다. 시작 메뉴에서 다시 열면 부모 등록이 유지되고 설정을 불러온다. 자녀 없이 이 단계까지 완료할 수 있다.
+  - 자녀 연결은 별도 인수 항목이다. 연결 시 두 제한이 꺼져 있고 자녀 세션에서 Agent가 실행되는지 확인한다. MDM 미확인·등록 상태에서는 관찰 모드까지만 진행한다. [2번 PC 정식 인수](../docs/acceptance/pc2.md)는 기존 C11–C12 순서를 따른다. 설치 성공만으로 전체 인수를 완료 처리하지 않는다.
+
+### P1 · 설치 실패 예방과 원인 안내
+
+- [ ] **I03 · 소스 폴더와 배포 폴더 구분** (M) · R08.2, AT12
+  - 대상 — `install.cmd`, `tools/install.ps1`, `tools/package.ps1`, `README.md`, `docs/installation.md`.
+  - 현재 진입점은 Admin 실행 파일만 검사한다. 공통 패키지 검사 함수를 추가해 I01의 필수 파일을 패키징 시점, 실행 전, 관리자 설치 직전에 확인한다. 검사 도구 자체가 없을 때도 진입점에서 누락을 안내한다.
+  - 완료 기준 — 솔루션과 소스만 있으면 배포 ZIP 위치와 빌드 절차를 표시한다. 불완전한 배포본은 누락된 상대 경로와 전체 재압축 해제 방법을 표시한다. 두 경우 모두 설치 폴더·서비스를 만들지 않는다. 정상 패키지 실행 시 SDK를 조회하거나 설치하지 않는다.
+
+- [ ] **I04 · 플랫폼 판정 근거와 조회 실패 표시** (M) · R08.3–4, AT11
+  - 대상 — `tools/platform.ps1`, `tools/preflight.ps1`, `tools/device-summary.ps1`, `src/ManagerPC.Admin/RegisterParent.xaml(.cs)`, `tools/test-tools.ps1`.
+  - CIM 조회와 숫자 판정 함수를 분리한다. 기존 JSON 필드를 유지하고 판정 사유를 추가한다. `PlatformInfo`에서 기존 `Build`와 `Edition`도 받아 표시한다. `Windows11X64`는 설치 조건, `TargetPlatform`은 지원 에디션 안내에 계속 사용한다.
+  - `ShowPlatformAsync`의 예외 처리에서 등록을 즉시 허용하는 대신 재조회와 `check-pc.cmd` 안내를 제공한다. 조회 실패와 MDM만 불명인 경우를 구별한다. MDM, 도메인, Chrome 정책 알림이 플랫폼 결과를 가리지 않도록 각각 표시한다.
+  - 완료 기준 — 26300·121·x64 및 22000·48·x64 클라이언트는 통과한다. 표시명 변경은 결과에 영향이 없다. 19045, Server, ARM64는 사유가 다르다. 시간 초과·손상된 JSON 후 재조회가 가능하고 계정 식별자는 요약에 나타나지 않는다.
+
+- [ ] **I05 · 실패 단계별 복구 안내와 중복 설치 방지** (M) · 선행 I03, I04 · R08.5, AT13–14
+  - 대상 — `tools/install.ps1`, `tools/register-service.ps1`, `src/ManagerPC.Admin/App.xaml.cs`, `RegisterParent.xaml.cs`, `MainWindow.xaml.cs`.
+  - 설치 도구의 실패 단계별 종료 코드와 화면 문구를 연결한다. 기존 UAC 취소 처리와 부모 SID 재확인을 유지한다. 관리자 앱 파일만 남은 경우, 서비스가 중지된 경우, 서비스는 실행되지만 `Configured=false`인 경우를 구분한다.
+  - 완료 기준 — 취소 시 재시도, 다른 계정 승인 시 원래 계정으로 재실행, 부분 설치 시 서비스·복구 안내, 등록 중단 시 부모 암호 설정으로 연결한다. 정상 설치 재실행은 기존 관리 창으로 연결한다. 기존 원장·백업을 삭제하거나 덮어쓰지 않는다.
+
+### P2 · 반복 배포
+
+- [ ] **I06 · Windows 빌드에서 설치용 ZIP과 검증 자료 자동 생성** (M) · 선행 I03–I05 · R08.1, AT11–14
+  - 대상 — 신규 `.github/workflows/package-windows.yml`, `tools/package.ps1`, `tools/smoke-package.ps1`, `docs/installation.md`, `docs/acceptance/pc2.md`.
+  - 수동 실행 또는 버전 태그에서 Windows 빌드를 수행한다. SDK 버전은 `global.json`을 따른다. I04 회귀 점검과 기존 패키지 점검이 성공한 경우에만 ZIP, SHA-256, 커밋 ID를 같은 실행의 산출물로 제공한다. README에 다운로드 위치와 소스 ZIP 구분 방법을 적는다.
+  - 완료 기준 — SDK와 .NET 10이 없는 깨끗한 Education x64 환경에서 내려받은 ZIP으로 AT11–AT14를 확인한다. 실패 시나리오는 격리된 환경에서 재현한다. 자동 점검과 실기 결과는 분리하고 빌드, 해시, 실패 단계와 조치만 기록한다.
