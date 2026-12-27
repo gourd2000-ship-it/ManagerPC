@@ -83,6 +83,7 @@ public sealed class ApprovalPipe(string name, SecurityIdentifier expected, bool 
                 case { Action: "reporting", Enabled: bool enabled }: family.SetReporting(enabled); break;
                 case { Action: "clearActivity" }: family.ClearActivity(); break;
                 case { Action: "report", Period: int period }: return JsonSerializer.Serialize(family.Report(period), Json);
+                case { Action: "diagnostics" }: return JsonSerializer.Serialize(family.Diagnostics(), Json);
                 case { Action: "stop", Enabled: bool stop }: family.Stop(stop); break;
                 case { Action: "timeLimit", Enabled: bool limit }: family.SetTimeLimit(limit); break;
                 case { Action: "homeworkLimit", Enabled: bool homeworkLimit }: family.SetHomeworkLimit(homeworkLimit); break;

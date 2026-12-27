@@ -17,6 +17,13 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
             throw new ArgumentException("Specify separate parent and child account SIDs.");
     }
 
+    internal static string? DeniedApp(Exception error)
+    {
+        if (error.GetBaseException() is not System.ComponentModel.Win32Exception { NativeErrorCode: 5 } cause ||
+            cause.Data["app"] is not string name) return null;
+        return new string(Path.GetFileName(name).Where(c => !char.IsControl(c)).Take(64).ToArray());
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (child != null) ValidateAccounts(parent, child);
@@ -50,6 +57,7 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
         var listen = FamilyHost.Listen(family, parent, child, "", WindowsSession.WTSGetActiveConsoleSessionId, stop.Token);
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         var trace = new TransitionTrace(4101);
+        var diagnostics = new PolicyLog(db, TimeProvider.System);
         try
         {
             do
@@ -89,6 +97,7 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
                         stage = study ? "apply-chrome" : "restore-chrome";
                         chrome.Reconcile(policy, mic);
                         family.Fault = null;
+                        diagnostics.Recovered(state, target);
                         trace.Recovered();
                     }
                 }
@@ -96,20 +105,20 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
                     or InvalidDataException or System.Security.SecurityException or System.Text.Json.JsonException or ArgumentException)
                 {
                     trace.Error(stage, ex);
-                    var denied = ex.GetBaseException() is System.ComponentModel.Win32Exception { NativeErrorCode: 5 } cause &&
-                        cause.Data.Contains("app");
+                    var deniedApp = DeniedApp(ex);
                     if (family.Fault == null)
-                        db.WriteAudit(denied ? AuditKind.AppCloseDenied : AuditKind.PolicyError, DateTimeOffset.UtcNow);
-                    family.Fault = denied ? "일부 앱을 닫을 권한이 없어 다시 시도하고 있어요." :
+                        db.WriteAudit(deniedApp != null ? AuditKind.AppCloseDenied : AuditKind.PolicyError, DateTimeOffset.UtcNow);
+                    family.Fault = deniedApp != null ? $"‘{deniedApp}’ 앱을 닫을 권한이 없어 다시 시도하고 있어요." :
                         ex is InvalidDataException ? "기존 Chrome 정책과 충돌하거나 학습 사이트 설정이 올바르지 않습니다." :
                         "자녀 세션 또는 정책 적용 오류 • 자녀 계정과 Chrome 설치 상태를 확인하세요.";
-                    family.Tick(false, true);
+                    var waiting = family.Tick(false, true);
+                    diagnostics.Error(stage, ex, waiting, platform.Session);
                     if (restriction.HasValue && platform.Session.HasValue)
                     {
                         try { chrome.CloseAfterFault(); }
-                        catch (Exception failure) { Console.Error.WriteLine(failure.GetType().Name); }
+                        catch (Exception failure) { diagnostics.Error("fallback-chrome", failure, waiting, platform.Session); }
                         try { platform.Monitor(OperatingMode.Waiting, false); }
-                        catch (Exception failure) { Console.Error.WriteLine(failure.GetType().Name); }
+                        catch (Exception failure) { diagnostics.Error("fallback-monitor", failure, waiting, platform.Session); }
                     }
                 }
             } while (await timer.WaitForNextTickAsync(stop.Token));

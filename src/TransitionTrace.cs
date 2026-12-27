@@ -48,22 +48,33 @@ internal sealed class TransitionTrace(int eventId)
         catch { /* Tracing must never change the lock decision. */ }
     }
 
+    // Only include known metadata. Exception messages may contain paths, URLs or account names.
+    internal static string ErrorDetails(string stage, Exception error)
+    {
+        var cause = error.GetBaseException();
+        var native = (cause as Win32Exception)?.NativeErrorCode;
+        var frames = new StackTrace(cause, false).GetFrames().Select(f => f.GetMethod())
+            .Where(m => m?.DeclaringType?.Namespace?.StartsWith("ManagerPC", StringComparison.Ordinal) == true)
+            .Take(5).Select(m => $"{m!.DeclaringType!.Name}.{m.Name}");
+        var details = $"error stage={stage} type={error.GetType().Name} cause={cause.GetType().Name} " +
+            $"hr={cause.HResult:X8} native={native?.ToString() ?? "-"} calls={string.Join(">", frames)}";
+        if (cause.Data["app"] is string name)
+            details += " app=" + new string(Path.GetFileName(name).Where(c => !char.IsControl(c) &&
+                char.GetUnicodeCategory(c) is not (System.Globalization.UnicodeCategory.Format or
+                    System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator))
+                .Take(96).ToArray());
+        if (cause.Data["operation"] is string operation && operation.Length <= 32 &&
+            operation.All(c => char.IsAsciiLetter(c) || c == '-'))
+            details += " operation=" + operation;
+        return details;
+    }
+
     public void Error(string stage, Exception error)
     {
         if (!Enabled) return;
         try
         {
-            var cause = error.GetBaseException();
-            var native = (cause as Win32Exception)?.NativeErrorCode;
-            var frames = new StackTrace(cause, false).GetFrames().Select(f => f.GetMethod())
-                .Where(m => m?.DeclaringType?.Namespace?.StartsWith("ManagerPC", StringComparison.Ordinal) == true)
-                .Take(5).Select(m => $"{m!.DeclaringType!.Name}.{m.Name}");
-            var key = $"error stage={stage} type={error.GetType().Name} cause={cause.GetType().Name} " +
-                $"hr={cause.HResult:X8} native={native} calls={string.Join(">", frames)}";
-            if (cause.Data["app"] is string name)
-                key += " app=" + new string(Path.GetFileName(name).Where(c => !char.IsControl(c)).Take(96).ToArray());
-            if (cause.Data["operation"] is string operation)
-                key += " operation=" + operation;
+            var key = ErrorDetails(stage, error);
             if (lastError == key && DateTime.UtcNow < nextError) return;
             Write(key);
             lastError = key;

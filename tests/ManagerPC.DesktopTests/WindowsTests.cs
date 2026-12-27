@@ -120,6 +120,23 @@ public class WindowsTests
             var plans = (DataGrid)admin.FindName("Plans");
             Assert.All(plans.Columns, c => Assert.True(c.ActualWidth >= 100));
             Assert.Equal(7, plans.Items.Count);
+            ((TabItem)admin.FindName("DiagnosticsTab")).IsSelected = true;
+            await admin.LoadDiagnosticsAsync();
+            Assert.False(((Button)admin.FindName("SaveLog")).IsEnabled);
+            using (var connection = db.Open())
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = "INSERT INTO policy_diagnostics(occurred_utc,details) VALUES($at,$details)";
+                command.Parameters.AddWithValue("$at", clock.GetUtcNow().ToString("O"));
+                command.Parameters.AddWithValue("$details", "error stage=monitor native=5 app=Protected.exe operation=kill");
+                command.ExecuteNonQuery();
+            }
+            await admin.LoadDiagnosticsAsync();
+            var diagnostics = ((TextBox)admin.FindName("DiagnosticText")).Text;
+            Assert.Contains("KST] Windows 접근 거부", diagnostics);
+            Assert.Contains("app=Protected.exe", diagnostics);
+            Assert.True(((Button)admin.FindName("SaveLog")).IsEnabled);
+            Capture(admin, "diagnostics");
             family.SetReporting(true);
             await admin.RefreshAsync();
             ((TabItem)admin.FindName("Dashboard")).IsSelected = true;

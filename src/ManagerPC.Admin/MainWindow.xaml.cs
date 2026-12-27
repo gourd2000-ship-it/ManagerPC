@@ -78,6 +78,45 @@ public partial class MainWindow : Window
         finally { IsEnabled = true; busy = false; }
     }
     public async Task RefreshAsync() => ShowStatus(await client.Status(), true);
+    private async void TabSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || e.OriginalSource != Tabs) return;
+        if (Dashboard.IsSelected) await Run(LoadReportAsync);
+        if (DiagnosticsTab.IsSelected) await Run(LoadDiagnosticsAsync);
+    }
+
+    private async void RefreshDiagnostics(object sender, RoutedEventArgs e) => await Run(LoadDiagnosticsAsync);
+
+    public async Task LoadDiagnosticsAsync()
+    {
+        SaveLog.IsEnabled = false;
+        DiagnosticText.Clear();
+        var rows = await client.Diagnostics();
+        DiagnosticText.Text = rows.Length == 0 ? "기록된 제한 적용 오류가 없습니다." :
+            string.Join("\r\n\r\n", rows.Select(row =>
+            {
+                var title = row.Details.StartsWith("recovered", StringComparison.Ordinal) ? "서비스 오류 해제" :
+                    row.Details.Contains("stage=fallback-", StringComparison.Ordinal) ? "대기 전환 중 추가 오류" :
+                    row.Details.Contains(" native=5 ", StringComparison.Ordinal) ? "Windows 접근 거부" : "제한 적용 오류";
+                return $"[{row.At.ToOffset(TimeSpan.FromHours(9)):yyyy-MM-dd HH:mm:ss.fff} KST] {title}\r\n" +
+                    row.Details.ReplaceLineEndings("\r\n");
+            }));
+        DiagnosticText.ScrollToHome();
+        SaveLog.IsEnabled = rows.Length > 0;
+    }
+
+    private async void SaveDiagnostics(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = $"ManagerPC-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.txt",
+            Filter = "텍스트 파일 (*.txt)|*.txt"
+        };
+        if (dialog.ShowDialog(this) == true)
+            await Run(() => File.WriteAllTextAsync(dialog.FileName, DiagnosticText.Text, System.Text.Encoding.UTF8),
+                "화면에 표시된 진단 로그를 저장했습니다.");
+    }
+
     static string DurationText(long seconds) => $"{seconds / 60}분 {seconds % 60}초";
     private void ShowStatus(FamilyStatus info, bool reload = false)
     {

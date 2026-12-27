@@ -21,6 +21,76 @@ public class SessionFlowTests : IDisposable
     FamilySession Open() => new(db, folder.FullName, clock);
     void Advance(int seconds) => clock.Advance(seconds);
 
+    [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void PolicyErrorsSurviveRestartAndAreGroupedUntilRecovery()
+    {
+        var log = new PolicyLog(db, clock);
+        session.Import(Sites);
+        Assert.Equal(GrantResult.Granted, session.Grant(new(Guid.NewGuid(), GrantKind.Homework, 10, ["art"], false), ""));
+        session.Fault = "private details";
+        var waiting = session.Tick(false, true);
+        var cause = new System.ComponentModel.Win32Exception(5, "https://private.example");
+        cause.Data["app"] = "C:\\private\\Protected.exe\r\n";
+        cause.Data["processId"] = 123;
+        cause.Data["operation"] = "kill";
+        var error = new IOException("private", cause);
+        log.Error("monitor", error, waiting, 2);
+        Advance(1);
+        log.Error("monitor", error, waiting, 2);
+        var first = Assert.Single(Open().Diagnostics());
+        Assert.Contains("app=Protected.exe operation=kill appPid=123", first.Details);
+        Assert.Contains("native=5", first.Details);
+        Assert.Contains("target=Homework mode=Waiting", first.Details);
+        Assert.Contains("paused=True homeworkSeconds=600", first.Details);
+        Assert.DoesNotContain("private", first.Details);
+        Assert.DoesNotContain("\r", first.Details);
+        log.Error("fallback-monitor", error, waiting, 2);
+        log.Error("monitor", error, waiting, 2);
+        Assert.Equal(2, session.Diagnostics().Length);
+        Advance(1800);
+        log.Error("monitor", error, waiting, 2);
+        log.Recovered(waiting, 2);
+        log.Recovered(waiting, 2);
+        log.Error("monitor", error, waiting, 2);
+        var entries = session.Diagnostics();
+        Assert.Equal(5, entries.Length);
+        Assert.StartsWith("recovered", entries[1].Details);
+        static string Incident(PolicyDiagnostic row) => row.Details.Split("incident=")[1].Split(' ')[0];
+        Assert.Equal(Incident(first), Incident(entries[1]));
+        Assert.NotEqual(Incident(first), Incident(entries[0]));
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void PolicyDiagnosticsAreBoundedAndStorageErrorsDoNotEscape()
+    {
+        var log = new PolicyLog(db, clock);
+        var state = session.Snapshot();
+        using (var connection = db.Open())
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = """
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<200)
+                INSERT INTO policy_diagnostics(occurred_utc,details) SELECT $now, 'test' || i FROM n;
+                """;
+            cmd.Parameters.AddWithValue("$now", clock.GetUtcNow().ToString("O"));
+            cmd.ExecuteNonQuery();
+            log.Error("monitor", new IOException(), state, 1);
+            cmd.CommandText = "SELECT count(*) FROM policy_diagnostics";
+            Assert.Equal(200L, cmd.ExecuteScalar());
+            Assert.Equal("test2", session.Diagnostics()[^1].Details);
+            cmd.CommandText = "DROP TABLE policy_diagnostics";
+            cmd.ExecuteNonQuery();
+        }
+        log.Error("apply-chrome", new IOException(), state, 1);
+        log.Recovered(state, 1);
+        db.Initialize();
+        Assert.Empty(session.Diagnostics());
+        log.Error("apply-chrome", new IOException(), state, 1);
+        Assert.Single(session.Diagnostics());
+    }
+
     DayPlan[] WednesdayAfterUse()
     {
         Advance(86430);

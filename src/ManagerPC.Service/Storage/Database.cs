@@ -47,6 +47,8 @@ public sealed class Database(string filePath)
             CREATE INDEX IF NOT EXISTS activity_day ON activity(day, id);
             CREATE TABLE IF NOT EXISTS approvals (request_id TEXT PRIMARY KEY, kind TEXT NOT NULL, expires_utc TEXT);
             CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, occurred_utc TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS policy_diagnostics (
+                id INTEGER PRIMARY KEY, occurred_utc TEXT NOT NULL, details TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS credentials (
                 id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB NOT NULL, digest BLOB NOT NULL,
                 failures INTEGER NOT NULL DEFAULT 0, retry_ms INTEGER NOT NULL DEFAULT 0);

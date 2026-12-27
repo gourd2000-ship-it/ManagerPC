@@ -9,11 +9,6 @@ public partial class MainWindow
     private ActivityReport? report;
     private bool reporting;
 
-    private async void DashboardSelected(object sender, RoutedEventArgs e)
-    {
-        if (IsLoaded && e.OriginalSource == Tabs && Dashboard.IsSelected) await Run(LoadReportAsync);
-    }
-
     private async void PeriodChanged(object sender, SelectionChangedEventArgs e)
     {
         if (IsLoaded && Dashboard.IsSelected) await Run(LoadReportAsync);

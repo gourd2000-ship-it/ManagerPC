@@ -12,7 +12,7 @@ namespace ManagerPC.Service.Windows;
 internal sealed class WindowsEnforcement(SecurityIdentifier child)
 {
     public int? Session { get; set; }
-    private readonly SafeTransaction safeTransaction = new();
+    private readonly SecurityHelpers securityHelpers = new();
     static readonly string WindowsRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
     static readonly string Agent = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Agent", "ManagerPC.Agent.exe"));
     static readonly string Chrome = new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
@@ -129,7 +129,7 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
             if (!AppDecision.CanClose(image, WindowsRoot) ||
                 !Path.GetFileName(image).Equals(entry.Name, StringComparison.OrdinalIgnoreCase)) return false;
             operation = "signature";
-            if (safeTransaction.IsVerified(image, entry.Id, handle)) return false;
+            if (securityHelpers.IsVerified(image, entry.Id, handle)) return false;
             operation = "session";
             using var p = Process.GetProcessById(entry.Id);
             if (p.SessionId != entry.Session || p.HasExited) return false;
@@ -154,6 +154,7 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
                 return false;
             var cause = ex.GetBaseException();
             cause.Data["app"] = entry.Name;
+            cause.Data["processId"] = entry.Id;
             cause.Data["operation"] = operation;
             throw new IOException("Child app could not be closed.", ex);
         }

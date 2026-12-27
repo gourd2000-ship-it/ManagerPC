@@ -77,6 +77,7 @@ public sealed class FamilySession
         }
     }
     public List<AuditEntry> Audit() => grants.Audit();
+    internal PolicyDiagnostic[] Diagnostics() => PolicyLog.Read(db);
     public void SetReporting(bool enabled)
     {
         lock (gate)

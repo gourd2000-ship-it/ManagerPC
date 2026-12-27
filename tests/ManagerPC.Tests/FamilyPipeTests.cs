@@ -66,6 +66,10 @@ public class FamilyPipeTests
             await Assert.ThrowsAsync<InvalidOperationException>(() => child.Command(new { action = "grant", request = req }));
             await child.Command(new { action = "grant", request = start });
             Assert.Equal(OperatingMode.Homework, (await child.Status()).Mode);
+            var log = new PolicyLog(db, TimeProvider.System);
+            log.Error("apply-chrome", new InvalidDataException("private"), family.Snapshot(), 3);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => child.Diagnostics());
+            Assert.Contains("stage=apply-chrome", Assert.Single(await parent.Diagnostics()).Details);
             foreach (var kind in new[] { GrantKind.General, GrantKind.ChangeSites })
             {
                 var request = new GrantRequest(Guid.NewGuid(), kind, kind == GrantKind.ChangeSites ? 0 : 1,

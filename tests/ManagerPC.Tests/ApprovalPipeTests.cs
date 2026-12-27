@@ -42,6 +42,7 @@ public sealed class ApprovalPipeTests : IDisposable
         Assert.NotEqual(Guid.Empty, command.Request.Id);
         Assert.True(ApprovalConsole.Parse(["password"]).Parent);
         Assert.False(ApprovalConsole.Parse(["audit"]).NeedsPassword);
+        Assert.Equal(new ApprovalConsole.Command(true, "diagnostics"), ApprovalConsole.Parse(["diagnostics"]));
         Assert.Throws<ArgumentException>(() => ApprovalConsole.Parse(["password", "plaintext"]));
         Assert.Throws<ArgumentException>(() => ApprovalConsole.Parse(["general", "-1"]));
         Assert.Throws<ArgumentException>(() => ApprovalConsole.Parse(["general", "30", "--export"]));

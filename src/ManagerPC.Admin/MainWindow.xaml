@@ -15,7 +15,7 @@
  <TextBlock x:Name="Detail" Foreground="#CAEBDB" Margin="0,4,0,0" TextWrapping="Wrap"/></StackPanel></DockPanel></Border>
  </StackPanel>
  <TextBlock DockPanel.Dock="Bottom" x:Name="Notice" Foreground="#953D2C" Margin="0,12,0,0" TextWrapping="Wrap" MinHeight="24"/>
- <TabControl x:Name="Tabs" BorderBrush="#CADBD9" Padding="18" SelectionChanged="DashboardSelected">
+ <TabControl x:Name="Tabs" BorderBrush="#CADBD9" Padding="18" SelectionChanged="TabSelected">
  <TabItem Header="요일별 시간"><DockPanel>
  <TextBlock DockPanel.Dock="Top" Text="한도는 하루 기준입니다. 오늘 기본 시간은 저장할 때 새로 시작할 수 있습니다. 종일 허용은 00:00 ~ 24:00입니다." Margin="0,0,0,6" TextWrapping="Wrap"/>
  <TextBlock DockPanel.Dock="Top" x:Name="BudgetSummary" FontWeight="SemiBold" Margin="0,0,0,8" TextWrapping="Wrap"/>
@@ -106,6 +106,17 @@
  </DataGrid.Columns></DataGrid>
  <TextBlock x:Name="NoActivity" VerticalAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap" Foreground="#486764"/>
  </Grid>
+ </DockPanel></TabItem>
+ <TabItem Header="상세 진단" x:Name="DiagnosticsTab">
+ <DockPanel>
+ <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Text="제한 적용 오류와 복구 내역을 이 PC에 자동으로 저장합니다. 최근 200건을 한국 시간 기준으로 보여 줍니다."/>
+ <WrapPanel DockPanel.Dock="Top" Margin="0,8">
+ <Button Content="로그 새로 고침" Click="RefreshDiagnostics"/>
+ <Button x:Name="SaveLog" Content="텍스트 파일로 저장" IsEnabled="False" Click="SaveDiagnostics"/>
+ </WrapPanel>
+ <TextBox x:Name="DiagnosticText" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+          Padding="10" BorderBrush="#CADBD9" Background="#F7FAFA" Foreground="#143A39"
+          FontFamily="Consolas, Malgun Gothic" FontSize="14" IsUndoEnabled="False"/>
  </DockPanel></TabItem>
  </TabControl>
  </DockPanel>

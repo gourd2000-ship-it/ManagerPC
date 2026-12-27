@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 namespace ManagerPC.Core;
 
 public sealed record History(DateTimeOffset At, string Kind, string? Action, int Minutes, string[] SiteIds, bool Export, string? Result);
+public sealed record PolicyDiagnostic(DateTimeOffset At, string Details);
 
 [SupportedOSPlatform("windows")]
 public sealed class FamilyClient(bool parent, string suffix, SecurityIdentifier owner)
@@ -45,6 +46,8 @@ public sealed class FamilyClient(bool parent, string suffix, SecurityIdentifier 
     public async Task<ActivityReport> Report(int period) =>
         (await Send(new { action = "report", period })).Deserialize<ActivityReport>(Web)!;
     public async Task<History[]> Audit() => (await Send(new { action = "audit" })).Deserialize<History[]>(Web)!;
+    public async Task<PolicyDiagnostic[]> Diagnostics() =>
+        (await Send(new { action = "diagnostics" })).Deserialize<PolicyDiagnostic[]>(Web)!;
     public async Task<string> SiteFile() => (await Send(new { action = "sites" })).GetProperty("json").GetString()!;
 }
 

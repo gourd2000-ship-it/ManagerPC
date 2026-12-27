@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Security.Principal;
 using ManagerPC.Service.Windows;
+using ManagerPC.Service.Ipc;
 using ManagerPC.Core;
 using Microsoft.Security.Extensions;
 using Microsoft.Win32;
@@ -10,6 +11,18 @@ namespace ManagerPC.Tests;
 [SupportedOSPlatform("windows")]
 public class PlatformTests
 {
+    [Fact]
+    public void AccessDeniedShowsOnlyTheBlockedFileNameWhileTheFaultIsActive()
+    {
+        var error = new System.ComponentModel.Win32Exception(5);
+        Assert.Null(ApprovalWorker.DeniedApp(error));
+        error.Data["app"] = "C:\\private\\folder\\Example.exe\r\n";
+        Assert.Equal("Example.exe", ApprovalWorker.DeniedApp(new IOException("close", error)));
+        var other = new System.ComponentModel.Win32Exception(87);
+        other.Data["app"] = "Example.exe";
+        Assert.Null(ApprovalWorker.DeniedApp(other));
+    }
+
     [Fact]
     public void DisplayClockExcludesStandbyWorkEvenWithoutPollingOrWithDuplicateNotifications()
     {
@@ -37,17 +50,36 @@ public class PlatformTests
     {
         var root = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var install = Path.Combine(root, @"AhnLab\Safe Transaction");
-        Assert.True(SafeTransaction.IsInstallPath(Path.Combine(install, relativePath)));
-        Assert.False(SafeTransaction.IsInstallPath(Path.Combine(install, "Other.exe")));
-        Assert.False(SafeTransaction.IsInstallPath(Path.Combine(install, "StSess32.exe")));
-        Assert.False(SafeTransaction.IsInstallPath(Path.Combine(install, "Nz32", "StSess.exe")));
-        Assert.False(SafeTransaction.IsInstallPath(Path.Combine(install, "MUpdate2", relativePath)));
-        Assert.False(SafeTransaction.IsInstallPath(Path.Combine(Path.GetTempPath(), @"AhnLab\Safe Transaction", relativePath)));
+        Assert.True(SecurityHelpers.IsInstallPath(Path.Combine(install, relativePath)));
+        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(install, "Other.exe")));
+        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(install, "StSess32.exe")));
+        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(install, "Nz32", "StSess.exe")));
+        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(install, "MUpdate2", relativePath)));
+        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(Path.GetTempPath(), @"AhnLab\Safe Transaction", relativePath)));
         foreach (var mode in new[] { OperatingMode.Waiting, OperatingMode.Homework })
         {
             Assert.True(AppDecision.Restrict(Path.GetFileName(relativePath), true, mode));
             Assert.True(AppDecision.Restrict("game.exe", true, mode));
         }
+    }
+
+    [Theory]
+    [InlineData(Environment.SpecialFolder.ProgramFilesX86, @"AhnLab\EPP Agent\1.0\bin\neat.exe", "AhnLab, Inc.")]
+    [InlineData(Environment.SpecialFolder.ProgramFiles, @"AhnLab\V3IS90\V3UI.exe", "AhnLab, Inc.")]
+    [InlineData(Environment.SpecialFolder.ProgramFiles, @"White Security Center\Agent\WSCTray.exe", "Everyzone Inc.")]
+    public void EndpointHelperRequiresItsExactInstallationPathAndPublisher(
+        Environment.SpecialFolder folder, string relativePath, string publisher)
+    {
+        var image = Path.Combine(Environment.GetFolderPath(folder), relativePath);
+        var other = publisher == "AhnLab, Inc." ? "Everyzone Inc." : "AhnLab, Inc.";
+        Assert.True(SecurityHelpers.TrustedSigner(image, SignatureState.SignedAndTrusted, SignatureKind.Embedded, publisher));
+        Assert.False(SecurityHelpers.TrustedSigner(image, SignatureState.SignedAndTrusted, SignatureKind.Embedded, other));
+        Assert.False(SecurityHelpers.TrustedSigner(image, SignatureState.SignedAndNotTrusted, SignatureKind.Embedded, publisher));
+        Assert.False(SecurityHelpers.TrustedSigner(image, SignatureState.SignedAndTrusted, SignatureKind.None, publisher));
+        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(Path.GetTempPath(), relativePath)));
+        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(Path.GetDirectoryName(image)!, "other.exe")));
+        foreach (var mode in new[] { OperatingMode.Waiting, OperatingMode.Homework })
+            Assert.True(AppDecision.Restrict(Path.GetFileName(image), true, mode));
     }
 
     [Theory]
@@ -57,7 +89,11 @@ public class PlatformTests
     [InlineData(SignatureState.Invalid, SignatureKind.Embedded, "AhnLab, Inc.", false)]
     [InlineData(SignatureState.Unsigned, SignatureKind.None, null, false)]
     public void OnlyTrustedAhnLabSignatureQualifies(SignatureState state, SignatureKind kind, string? publisher, bool expected)
-        => Assert.Equal(expected, SafeTransaction.TrustedSigner(state, kind, publisher));
+    {
+        var image = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            @"AhnLab\Safe Transaction\StSess.exe");
+        Assert.Equal(expected, SecurityHelpers.TrustedSigner(image, state, kind, publisher));
+    }
 
     [Fact]
     public void PinnedHandleDistinguishesExitedProcessesFromLiveOnes()
