@@ -65,6 +65,7 @@ public class PlatformTests
 
     [Theory]
     [InlineData(Environment.SpecialFolder.ProgramFilesX86, @"AhnLab\EPP Agent\1.0\bin\neat.exe", "AhnLab, Inc.")]
+    [InlineData(Environment.SpecialFolder.ProgramFilesX86, @"AhnLab\ESA Agent\1.0\esaui.exe", "AhnLab, Inc.")]
     [InlineData(Environment.SpecialFolder.ProgramFiles, @"AhnLab\V3IS90\V3UI.exe", "AhnLab, Inc.")]
     [InlineData(Environment.SpecialFolder.ProgramFiles, @"White Security Center\Agent\WSCTray.exe", "Everyzone Inc.")]
     public void EndpointHelperRequiresItsExactInstallationPathAndPublisher(

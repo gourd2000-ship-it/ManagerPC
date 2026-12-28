@@ -22,7 +22,10 @@ internal sealed class SecurityHelpers
             paths[Path.Combine(root, @"AhnLab\Safe Transaction\StSess.exe")] = AhnLab;
             paths[Path.Combine(root, @"AhnLab\Safe Transaction\Nz32\StSess32.exe")] = AhnLab;
             if (folder == Environment.SpecialFolder.ProgramFilesX86)
+            {
                 paths[Path.Combine(root, @"AhnLab\EPP Agent\1.0\bin\neat.exe")] = AhnLab;
+                paths[Path.Combine(root, @"AhnLab\ESA Agent\1.0\esaui.exe")] = AhnLab;
+            }
             else
             {
                 paths[Path.Combine(root, @"AhnLab\V3IS90\V3UI.exe")] = AhnLab;
