@@ -537,12 +537,75 @@ public class SessionFlowTests : IDisposable
     }
 
     [Fact]
+    public void ConfirmedWindowsCorrectionKeepsBudgetAndAllowsHomework()
+    {
+        var timed = new FamilySession(db, folder.FullName, clock)
+        {
+            AllowTimeLimit = true,
+            ConfirmTimeSync = (now, elapsed, skew) => now == clock.Utc &&
+                elapsed == TimeSpan.FromSeconds(1) && skew == TimeSpan.FromMilliseconds(14190)
+        };
+        timed.Import(Sites);
+        timed.SetTimeLimit(true);
+        timed.SetHomeworkLimit(true);
+        timed.Tick(true);
+        Advance(1);
+        clock.Utc = clock.Utc.AddMilliseconds(-14190);
+        var synced = timed.Tick(true);
+        Assert.False(synced.ClockHold);
+        Assert.Equal(OperatingMode.General, synced.Mode);
+        Assert.Equal(59, synced.Remaining);
+        Assert.Equal(GrantResult.Granted, timed.Grant(new(Guid.NewGuid(), GrantKind.Homework, 1, ["art"], false), ""));
+        Advance(1);
+        clock.Utc = clock.Utc.AddMilliseconds(-14190);
+        var study = timed.Tick(true);
+        Assert.Equal(OperatingMode.Homework, study.Mode);
+        Assert.Equal(59, study.UntilEnd);
+        Assert.Equal(59, study.Remaining);
+        Assert.Equal(59, Open().Tick(true).UntilEnd);
+    }
+
+    [Theory]
+    [InlineData(1, 14190, false)]
+    [InlineData(1, 31000, true)]
+    [InlineData(31, 14190, true)]
+    public void UnverifiedLargeOrDateReversingStepsStillRequireParent(int advance, int ms, bool verified)
+    {
+        var timed = new FamilySession(db, folder.FullName, clock) { ConfirmTimeSync = (_, _, _) => verified };
+        Advance(advance);
+        timed.Tick(true);
+        Advance(1);
+        clock.Utc = clock.Utc.AddMilliseconds(-ms);
+        Assert.True(timed.Tick(true).ClockHold);
+        Assert.True(Open().Tick(true).ClockHold);
+    }
+
+    [Fact]
     public void ClockRollbackHoldPersistsAcrossTinyBackwardsJumps()
     {
         session.Tick(true);
         clock.Utc = clock.Utc.AddSeconds(-1);
         Assert.True(session.Tick(true).ClockHold);
         Assert.True(Open().Tick(true).ClockHold);
+        Assert.Contains(session.Audit(), a => a.Kind == AuditKind.ClockHoldTriggered);
+        var entry = Assert.Single(session.Diagnostics(), d => d.Details.StartsWith("clock-hold "));
+        Assert.Contains("deltaMs=-1000", entry.Details);
+        Assert.Contains("skewMs=1000", entry.Details);
+    }
+
+    [Fact]
+    public void MultiDayPowerOffDoesNotTriggerClockHoldUnlessJumpIsExtreme()
+    {
+        session.Tick(false, true);
+        Advance(5 * 86400);
+        var afterHoliday = Open();
+        Assert.False(afterHoliday.Tick(true).ClockHold);
+        afterHoliday.Tick(false, true);
+
+        Advance(91 * 86400);
+        var extreme = Open();
+        Assert.True(extreme.Tick(true).ClockHold);
+        Assert.Contains(extreme.Audit(), a => a.Kind == AuditKind.ClockHoldTriggered);
     }
     [Fact]
     public void SiteUpdateWhileActiveCannotExpandGrant()

@@ -17,6 +17,9 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
             throw new ArgumentException("Specify separate parent and child account SIDs.");
     }
 
+    internal static bool NeedsFallbackMonitor(string stage, OperatingMode? restriction) =>
+        stage != "monitor" || restriction == OperatingMode.General;
+
     internal static string? DeniedApp(Exception error)
     {
         if (error.GetBaseException() is not System.ComponentModel.Win32Exception { NativeErrorCode: 5 } cause ||
@@ -40,6 +43,7 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
         var family = new FamilySession(db, path, TimeProvider.System, child?.Translate(typeof(NTAccount)).Value ?? "", managed)
         {
             Enforcing = managed, AwakeTicks = windows == null ? null : windows.DisplayAwakeTicks,
+            ConfirmTimeSync = WindowsTimeSync.Confirmed,
             AllowTimeLimit = child != null && !managed && WindowsSession.UnmanagedDevice()
         };
         if (child == null)
@@ -81,6 +85,8 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
                     if (trace.Enabled)
                         trace.State(state, $"service session={target} parent={parentActive} active={active} restriction={restriction?.ToString() ?? "none"}",
                             heartbeat: target.HasValue);
+                    // Defer restores and microphone updates too. A logged-off user's HKU keys can linger.
+                    if (target == null) continue;
                     stage = "monitor";
                     var reason = state.Stopped ? "stop" : state.ClockHold ? "clock" :
                         restriction == OperatingMode.General ? "policy" : state.Remaining == 0 ? "limit" : "schedule";
@@ -88,22 +94,21 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
                         snapshot: state.SampleFocus ? family.ChildProcesses : null,
                         onBlocked: state.Reporting && state.Homework == null ? app => family.Blocked(app, reason) : null);
                     var sites = family.Sites;
-                    // Switching to the parent suspends the assignment without restarting the child's browser.
-                    if (target.HasValue || !study)
-                    {
-                        stage = "build-policy";
-                        var policy = study ? ChromePolicy.Build(OperatingMode.Homework, sites, state.Homework) : null;
-                        bool mic = state.CanChangeHomeworkLimit && sites.Any(s => s.Enabled && SiteRules.IsLittleFox(s));
-                        stage = study ? "apply-chrome" : "restore-chrome";
-                        chrome.Reconcile(policy, mic);
-                        family.Fault = null;
-                        diagnostics.Recovered(state, target);
-                        trace.Recovered();
-                    }
+                    stage = "build-policy";
+                    var policy = study ? ChromePolicy.Build(OperatingMode.Homework, sites, state.Homework) : null;
+                    bool mic = state.CanChangeHomeworkLimit && sites.Any(s => s.Enabled && SiteRules.IsLittleFox(s));
+                    stage = study ? "apply-chrome" : "restore-chrome";
+                    chrome.Reconcile(policy, mic);
+                    family.Fault = null;
+                    diagnostics.Recovered(state, target);
+                    trace.Recovered();
                 }
                 catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException
                     or InvalidDataException or System.Security.SecurityException or System.Text.Json.JsonException or ArgumentException)
                 {
+                    // Don't enter fallback enforcement if the user signed out or locked during this poll.
+                    if (platform.Session is int id &&
+                        (WindowsSession.WTSGetActiveConsoleSessionId() != id || !WindowsSession.Unlocked(id))) continue;
                     trace.Error(stage, ex);
                     var deniedApp = DeniedApp(ex);
                     if (family.Fault == null)
@@ -117,8 +122,11 @@ public sealed class ApprovalWorker(SecurityIdentifier parent, SecurityIdentifier
                     {
                         try { chrome.CloseAfterFault(); }
                         catch (Exception failure) { diagnostics.Error("fallback-chrome", failure, waiting, platform.Session); }
-                        try { platform.Monitor(OperatingMode.Waiting, false); }
-                        catch (Exception failure) { diagnostics.Error("fallback-monitor", failure, waiting, platform.Session); }
+                        if (NeedsFallbackMonitor(stage, restriction))
+                        {
+                            try { platform.Monitor(OperatingMode.Waiting, false); }
+                            catch (Exception failure) { diagnostics.Error("fallback-monitor", failure, waiting, platform.Session); }
+                        }
                     }
                 }
             } while (await timer.WaitForNextTickAsync(stop.Token));

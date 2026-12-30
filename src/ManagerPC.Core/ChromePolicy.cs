@@ -72,10 +72,17 @@ public static class AppDecision
         "ManagerPC.Agent.exe","explorer.exe","sihost.exe","taskhostw.exe","ctfmon.exe","TextInputHost.exe",
         "RuntimeBroker.exe","ShellExperienceHost.exe","StartMenuExperienceHost.exe","ApplicationFrameHost.exe",
         "fontdrvhost.exe","dwm.exe","csrss.exe","winlogon.exe","userinit.exe","LogonUI.exe","conhost.exe",
-        "TabTip.exe","shellexperiencehost.exe","dllhost.exe","SystemSettingsBroker.exe","SecurityHealthSystray.exe"
+        "TabTip.exe","dllhost.exe","SystemSettingsBroker.exe","SecurityHealthSystray.exe"
     };
-    public static bool CanClose(string path, string windowsRoot) =>
-        Path.IsPathFullyQualified(path) && !path.StartsWith(windowsRoot.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+    public static bool CanClose(string path, string windowsRoot, string? programFiles = null)
+    {
+        if (!Path.IsPathFullyQualified(path)) return false;
+        if (path.StartsWith(windowsRoot.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.IsNullOrEmpty(programFiles) &&
+            path.Equals(Path.Combine(programFiles, @"Common Files\microsoft shared\ink\TabTip.exe"), StringComparison.OrdinalIgnoreCase))
+            return false;
+        return true;
+    }
     public static bool Restrict(string exe, bool target, OperatingMode mode)
     {
         if (!target || Essential.Contains(exe)) return false;

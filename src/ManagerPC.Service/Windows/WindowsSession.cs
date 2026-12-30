@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Principal;
+using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
 namespace ManagerPC.Service.Windows;
@@ -92,6 +93,10 @@ public sealed class WindowsSession : IDisposable
         }
         finally { WTSFreeMemory(data); }
     }
+    internal static bool ProfileLoaded(string sid, string[] hives) =>
+        hives.Contains(sid, StringComparer.OrdinalIgnoreCase) &&
+        hives.Contains(sid + "_Classes", StringComparer.OrdinalIgnoreCase);
+
     public static int? ActiveChild(SecurityIdentifier sid) => ConsoleUser(sid, null).Child;
     public static (int? Child, bool? Parent) ConsoleUser(SecurityIdentifier sid, SecurityIdentifier? parent)
     {
@@ -102,6 +107,10 @@ public sealed class WindowsSession : IDisposable
             if (user.User != sid) return (null, parent != null && user.User == parent);
             if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator))
                 throw new UnauthorizedAccessException("Child account must be standard.");
+            // A token can be available while ProfSvc is still loading or unloading the profile.
+            // Enumerate HKU without opening either child hive. Keep the timer paused during transitions.
+            if (!Unlocked(id) || !ProfileLoaded(sid.Value, Registry.Users.GetSubKeyNames()))
+                return (null, false);
             return (id, false);
         }
     }

@@ -96,6 +96,7 @@ public partial class MainWindow : Window
             string.Join("\r\n\r\n", rows.Select(row =>
             {
                 var title = row.Details.StartsWith("recovered", StringComparison.Ordinal) ? "서비스 오류 해제" :
+                    row.Details.StartsWith("clock-hold", StringComparison.Ordinal) ? "시계 보류 발동" :
                     row.Details.Contains("stage=fallback-", StringComparison.Ordinal) ? "대기 전환 중 추가 오류" :
                     row.Details.Contains(" native=5 ", StringComparison.Ordinal) ? "Windows 접근 거부" : "제한 적용 오류";
                 return $"[{row.At.ToOffset(TimeSpan.FromHours(9)):yyyy-MM-dd HH:mm:ss.fff} KST] {title}\r\n" +
@@ -296,6 +297,7 @@ public partial class MainWindow : Window
         "HomeworkLimitEnabled" => "숙제 제한 켜기",
         "HomeworkLimitDisabled" => "숙제 제한 끄기",
         "ClockConfirmed" => "시계 확인",
+        "ClockHoldTriggered" => "시계 보류",
         "PolicyError" => "정책 오류",
         "AppCloseDenied" => "일부 앱 종료 권한 없음",
         "HomeworkStarted" => "자녀 직접 시작",

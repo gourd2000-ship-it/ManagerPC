@@ -7,7 +7,7 @@ namespace ManagerPC.Service.Storage;
 // Only the service worker writes events. The parent reads the most recent entries via IPC.
 internal sealed class PolicyLog(Database db, TimeProvider clock)
 {
-    private const int Capacity = 200;
+    internal const int Capacity = 200;
     private readonly Dictionary<string, long> recorded = new();
     private string? incident;
 

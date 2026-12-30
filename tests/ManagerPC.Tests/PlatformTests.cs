@@ -12,6 +12,91 @@ namespace ManagerPC.Tests;
 public class PlatformTests
 {
     [Fact]
+    public void ChromeShutdownAllowsBrieflyStaleAndRespawnedEntriesButRequiresAnEmptyProcessList()
+    {
+        int waited = 0, closes = 0;
+        WindowsEnforcement.VerifyChromeClosed(() => Array.Empty<int>(), _ => closes++, ms => waited += ms);
+        Assert.Equal(0, waited);
+        Assert.Equal(0, closes);
+
+        int[] stale = [1];
+        WindowsEnforcement.VerifyChromeClosed(() => waited < 200 ? stale : [], _ => closes++, ms => waited += ms);
+        Assert.Equal(200, waited);
+        Assert.Equal(1, closes);
+
+        // A helper respawned during pass 1 is closed on pass 2 instead of failing immediately.
+        waited = 0; closes = 0;
+        WindowsEnforcement.VerifyChromeClosed<int>(() => closes < 2 ? [10 + closes] : [], _ => closes++, ms => waited += ms);
+        Assert.Equal(2, closes);
+        Assert.Equal(500, waited);
+
+        waited = 0; closes = 0;
+        Assert.Throws<IOException>(() => WindowsEnforcement.VerifyChromeClosed<int>(() => [1], _ => closes++, ms => waited += ms));
+        Assert.Equal(3, closes);
+        Assert.Equal(1500, waited);
+    }
+
+    [Fact]
+    public void FallbackMonitorSkipsRedundantPassWhenMonitorAlreadyRestrictedSession()
+    {
+        Assert.False(ApprovalWorker.NeedsFallbackMonitor("monitor", OperatingMode.Waiting));
+        Assert.False(ApprovalWorker.NeedsFallbackMonitor("monitor", OperatingMode.Homework));
+        Assert.True(ApprovalWorker.NeedsFallbackMonitor("monitor", OperatingMode.General));
+        Assert.True(ApprovalWorker.NeedsFallbackMonitor("apply-chrome", OperatingMode.Homework));
+        Assert.True(ApprovalWorker.NeedsFallbackMonitor("build-policy", OperatingMode.Homework));
+    }
+
+    [Fact]
+    public void WindowsSyncMustMatchTheCurrentPollAndTheMeasuredRollback()
+    {
+        var now = new DateTimeOffset(2026, 12, 30, 6, 22, 23, 210, TimeSpan.Zero);
+        const string after = "2026-12-30T06:22:22.897Z", before = "2026-12-30T06:22:37.88Z";
+        bool Matches(ulong uptime = 164540, int skew = 14190, string oldTime = before, int secondsLater = 0) =>
+            WindowsTimeSync.Matches(now.AddSeconds(secondsLater), TimeSpan.FromSeconds(1),
+                TimeSpan.FromMilliseconds(skew), uptime, after, oldTime, 164234);
+        Assert.True(Matches());
+        Assert.False(Matches(165540));
+        Assert.False(Matches(164000));
+        Assert.False(Matches(skew: 14000));
+        Assert.False(Matches(oldTime: "invalid"));
+        Assert.False(Matches(secondsLater: 2));
+        Assert.False(Matches(secondsLater: -1));
+    }
+
+    [Fact]
+    public void ProfileNeedsBothHivesForTheSameChild()
+    {
+        const string sid = "S-1-5-21-100-200-300-1002";
+        const string classes = sid + "_Classes";
+        Assert.False(WindowsSession.ProfileLoaded(sid, []));
+        Assert.False(WindowsSession.ProfileLoaded(sid, [sid, "S-1-5-21-100-200-300-1001_Classes"]));
+        Assert.False(WindowsSession.ProfileLoaded(sid, [classes, sid + ".bak"]));
+        Assert.True(WindowsSession.ProfileLoaded(sid, [classes, ".DEFAULT", sid]));
+    }
+
+    [Fact]
+    public void SignedOutChildDefersChromeWorkButExplicitRecoveryStillChecksTheProfile()
+    {
+        var child = new SecurityIdentifier("S-1-5-21-100-200-300-1002");
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var backup = Path.Combine(folder.FullName, $"chrome-{child.Value}.json");
+            File.WriteAllText(backup, """{"AudioCaptureAllowedUrls/1":null}""");
+            var platform = new WindowsEnforcement(child);
+            var chrome = new ChildChrome(child, folder.FullName, platform);
+            chrome.Reconcile(null, true);
+            chrome.Reconcile(null, false);
+            chrome.Reconcile(ChromePolicy.Build(OperatingMode.Waiting, [], null), false);
+            Assert.Throws<IOException>(() => chrome.Reconcile(null, false, recovery: true));
+            platform.Session = 1;
+            Assert.Throws<IOException>(() => chrome.Reconcile(null, true));
+            Assert.True(File.Exists(backup));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
     public void AccessDeniedShowsOnlyTheBlockedFileNameWhileTheFaultIsActive()
     {
         var error = new System.ComponentModel.Win32Exception(5);
@@ -51,11 +136,11 @@ public class PlatformTests
         var root = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var install = Path.Combine(root, @"AhnLab\Safe Transaction");
         Assert.True(SecurityHelpers.IsInstallPath(Path.Combine(install, relativePath)));
-        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(install, "Other.exe")));
-        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(install, "StSess32.exe")));
-        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(install, "Nz32", "StSess.exe")));
-        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(install, "MUpdate2", relativePath)));
+        Assert.True(SecurityHelpers.IsInstallPath(Path.Combine(install, "MUpdate2", relativePath)));
+        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(root, "AhnLabFake", "StSess.exe")));
+        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(install, @"..\..\Users\child\StSess.exe")));
         Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(Path.GetTempPath(), @"AhnLab\Safe Transaction", relativePath)));
+        Assert.False(SecurityHelpers.IsInstallPath(relativePath));
         foreach (var mode in new[] { OperatingMode.Waiting, OperatingMode.Homework })
         {
             Assert.True(AppDecision.Restrict(Path.GetFileName(relativePath), true, mode));
@@ -66,9 +151,14 @@ public class PlatformTests
     [Theory]
     [InlineData(Environment.SpecialFolder.ProgramFilesX86, @"AhnLab\EPP Agent\1.0\bin\neat.exe", "AhnLab, Inc.")]
     [InlineData(Environment.SpecialFolder.ProgramFilesX86, @"AhnLab\ESA Agent\1.0\esaui.exe", "AhnLab, Inc.")]
+    [InlineData(Environment.SpecialFolder.ProgramFilesX86, @"AhnLab\ESA Agent\1.0\esatray.exe", "AhnLab, Inc.")]
+    [InlineData(Environment.SpecialFolder.ProgramFilesX86, @"AhnLab\ESA Agent\1.0\esatoast.exe", "AhnLab, Inc.")]
+    [InlineData(Environment.SpecialFolder.ProgramFilesX86, @"AhnLab\ESA Agent\2.0\esawidget.exe", "AhnLab, Inc.")]
     [InlineData(Environment.SpecialFolder.ProgramFiles, @"AhnLab\V3IS90\V3UI.exe", "AhnLab, Inc.")]
+    [InlineData(Environment.SpecialFolder.ProgramFiles, @"AhnLab\V3IS90\V3APKmd.exe", "AhnLab, Inc.")]
+    [InlineData(Environment.SpecialFolder.ProgramFiles, @"AhnLab\V3IS100\V3Tray.exe", "AhnLab, Inc.")]
     [InlineData(Environment.SpecialFolder.ProgramFiles, @"White Security Center\Agent\WSCTray.exe", "Everyzone Inc.")]
-    public void EndpointHelperRequiresItsExactInstallationPathAndPublisher(
+    public void EndpointHelperRequiresVendorInstallRootAndMatchingPublisher(
         Environment.SpecialFolder folder, string relativePath, string publisher)
     {
         var image = Path.Combine(Environment.GetFolderPath(folder), relativePath);
@@ -78,7 +168,7 @@ public class PlatformTests
         Assert.False(SecurityHelpers.TrustedSigner(image, SignatureState.SignedAndNotTrusted, SignatureKind.Embedded, publisher));
         Assert.False(SecurityHelpers.TrustedSigner(image, SignatureState.SignedAndTrusted, SignatureKind.None, publisher));
         Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(Path.GetTempPath(), relativePath)));
-        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(Path.GetDirectoryName(image)!, "other.exe")));
+        Assert.False(SecurityHelpers.IsInstallPath(Path.Combine(Environment.GetFolderPath(folder), "OtherVendor", Path.GetFileName(image))));
         foreach (var mode in new[] { OperatingMode.Waiting, OperatingMode.Homework })
             Assert.True(AppDecision.Restrict(Path.GetFileName(image), true, mode));
     }

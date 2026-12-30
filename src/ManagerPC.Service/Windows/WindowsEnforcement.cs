@@ -14,6 +14,7 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
     public int? Session { get; set; }
     private readonly SecurityHelpers securityHelpers = new();
     static readonly string WindowsRoot = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+    static readonly string ProgramFilesRoot = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
     static readonly string Agent = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Agent", "ManagerPC.Agent.exe"));
     static readonly string Chrome = new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
         .Select(x => Path.Combine(Environment.GetFolderPath(x), @"Google\Chrome\Application\chrome.exe"))
@@ -66,10 +67,28 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
     List<WindowsSession.Entry> Children() => WindowsSession.Processes().Where(p => p.Session > 0 && p.Owner == child).ToList();
     public void CloseChrome()
     {
-        var targets = Children().Where(p => p.Name.Equals("chrome.exe", StringComparison.OrdinalIgnoreCase)).ToArray();
-        foreach (var p in targets) Close(p);
-        if (Children().Any(p => p.Name.Equals("chrome.exe", StringComparison.OrdinalIgnoreCase)))
-            throw new IOException("Chrome still running.");
+        static bool ChromeProcess(WindowsSession.Entry p) => p.Name.Equals("chrome.exe", StringComparison.OrdinalIgnoreCase);
+        // WTS may still list exiting renderers, and Chrome can respawn helper processes while closing.
+        VerifyChromeClosed(
+            () => Children().Where(ChromeProcess).ToArray(),
+            targets => { foreach (var p in targets) Close(p); },
+            Thread.Sleep);
+    }
+
+    internal static void VerifyChromeClosed<T>(Func<IReadOnlyList<T>> running, Action<IReadOnlyList<T>> close, Action<int> delay)
+    {
+        for (var pass = 0; ; pass++)
+        {
+            var targets = running();
+            if (targets.Count == 0) return;
+            if (pass == 3) throw new IOException("Chrome still running.");
+            close(targets);
+            for (var wait = 0; wait < 5; wait++)
+            {
+                if (running().Count == 0) return;
+                delay(100);
+            }
+        }
     }
     private static string? Image(int pid)
     {
@@ -95,14 +114,14 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
         {
             if (process.Session != Session) continue;
             bool restricted = AppDecision.Restrict(process.Name, true, restriction.Value);
-            if (restriction == OperatingMode.Homework && !restricted)
+            if (restriction != OperatingMode.General && !restricted)
             {
                 if (process.Name.Equals("chrome.exe", StringComparison.OrdinalIgnoreCase))
                     restricted = Image(process.Id) is { } image && !Chrome.Equals(image, StringComparison.OrdinalIgnoreCase);
                 else if (process.Name.Equals("ManagerPC.Agent.exe", StringComparison.OrdinalIgnoreCase))
                     restricted = !Agent.Equals(Image(process.Id), StringComparison.OrdinalIgnoreCase);
                 else if (Image(process.Id) is { } path)
-                    restricted = AppDecision.CanClose(path, WindowsRoot);
+                    restricted = AppDecision.CanClose(path, WindowsRoot, ProgramFilesRoot);
             }
             if (!restricted) continue;
             try
@@ -126,7 +145,7 @@ internal sealed class WindowsEnforcement(SecurityIdentifier child)
             if (ProtectedProcess(handle) || Exited(handle)) return false;
             operation = "image";
             var image = Image(handle);
-            if (!AppDecision.CanClose(image, WindowsRoot) ||
+            if (!AppDecision.CanClose(image, WindowsRoot, ProgramFilesRoot) ||
                 !Path.GetFileName(image).Equals(entry.Name, StringComparison.OrdinalIgnoreCase)) return false;
             operation = "signature";
             if (securityHelpers.IsVerified(image, entry.Id, handle)) return false;

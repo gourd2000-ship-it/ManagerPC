@@ -101,3 +101,4 @@ try {
     Set-Content -LiteralPath "$stage\failure.log" -Value @($failure.Exception.Message, $failure.ScriptStackTrace) -Encoding UTF8
     throw
 }
+Remove-StaleUpdateStages -Root $Product -CurrentStage $stage

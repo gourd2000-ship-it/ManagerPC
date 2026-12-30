@@ -150,14 +150,14 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
     }
 
     private static ActiveGrant? Current(Ledger ledger, DateTimeOffset now, IReadOnlyList<SiteRule> sites,
-        bool? pause, TimeSpan sleep = default)
+        bool? pause, TimeSpan deadlineShift = default)
     {
         if (ledger.Scalar("SELECT value FROM settings WHERE key='homework'") is not string data) return null;
         var original = JsonSerializer.Deserialize<ActiveGrant>(data) ?? throw new InvalidDataException();
-        // Account for a suspend that spanned the original deadline before testing for expiry.
+        // Apply sleep or clock corrections before testing the deadline for expiry.
         // A grant already frozen at PausedAt will account for the same time when it resumes.
-        var saved = original.PausedAt == null && sleep > TimeSpan.Zero
-            ? original with { Deadline = original.Deadline + sleep } : original;
+        var saved = original.PausedAt == null && deadlineShift != TimeSpan.Zero
+            ? original with { Deadline = original.Deadline + deadlineShift } : original;
         var retained = sites.Where(s => s.Enabled && saved.Rules.TryGetValue(s.Id, out var hash)
             && hash == Fingerprint(s)).ToArray();
         if (saved.Deadline <= (saved.PausedAt ?? now) || retained.Length == 0)
@@ -178,12 +178,12 @@ public sealed class GrantHandler(Database db, Func<IReadOnlyList<SiteRule>> load
         return next;
     }
 
-    public GrantStatus Status(bool? parentConsole = null, DateTimeOffset? at = null, TimeSpan sleep = default) => Ledger.Write<GrantStatus>(db, ledger =>
+    public GrantStatus Status(bool? parentConsole = null, DateTimeOffset? at = null, TimeSpan deadlineShift = default) => Ledger.Write<GrantStatus>(db, ledger =>
     {
         var now = at ?? clock.GetUtcNow();
         var credential = ReadCredential(ledger);
         var extra = (long?)ledger.Scalar("SELECT seconds FROM extra_time WHERE day=$p0", Day(now)) ?? 0;
-        var current = Current(ledger, now, loadSites(), parentConsole, sleep);
+        var current = Current(ledger, now, loadSites(), parentConsole, deadlineShift);
         return new(credential != null, extra,
             current == null ? null : new(current.Deadline, current.Rules.Keys.ToArray(), current.Export, current.PausedAt),
             credential != null && credential.RetryMs > now.ToUnixTimeMilliseconds()

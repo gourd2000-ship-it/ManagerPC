@@ -42,4 +42,12 @@ try{
     if($key.GetValue('Keep') -ne 99 -or $key.GetValue('Owned') -ne 'old' -or $key.GetValue('New') -or $key.SubKeyCount){throw 'Restore mismatch'}
     $key.Dispose()
 }finally{[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($path,$false)}
+$stageRoot=Join-Path ([IO.Path]::GetTempPath()) ('ManagerPC-StageTest-'+[guid]::NewGuid().ToString('N'))
+try{
+    New-Item -ItemType Directory -Path "$stageRoot\Update-current","$stageRoot\Update-old","$stageRoot\Update-failed","$stageRoot\Service" | Out-Null
+    Set-Content -LiteralPath "$stageRoot\Update-failed\failure.log" -Value 'boom'
+    Remove-StaleUpdateStages -Root $stageRoot -CurrentStage "$stageRoot\Update-current"
+    if((Test-Path -LiteralPath "$stageRoot\Update-current") -or (Test-Path -LiteralPath "$stageRoot\Update-old")){throw 'Stale update stage not removed'}
+    if(!(Test-Path -LiteralPath "$stageRoot\Update-failed") -or !(Test-Path -LiteralPath "$stageRoot\Service")){throw 'Protected stage or product folder removed'}
+}finally{Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue}
 'Script checks passed'

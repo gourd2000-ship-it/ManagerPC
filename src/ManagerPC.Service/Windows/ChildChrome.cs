@@ -12,7 +12,6 @@ internal sealed class ChildChrome(SecurityIdentifier child, string folder, Windo
 {
     private const string Audio = "AudioCaptureAllowedUrls/";
     private readonly string file = Path.Combine(folder, "chrome-" + child.Value + ".json");
-    private ChromeStore? store;
     private Coordinator? coordinator;
     private string[] startUrls = [];
     private Dictionary<string, object?>? originals;
@@ -43,7 +42,23 @@ internal sealed class ChildChrome(SecurityIdentifier child, string folder, Windo
         originals = values;
     }
 
-    IReadOnlyDictionary<string, object> IEnforcement.Read() => store!.Read();
+    // Recheck after slow browser or backup operations. Only explicit offline recovery has no session.
+    private RegistryKey OpenProfile(bool writable)
+    {
+        if (platform.Session is int session && WindowsSession.ActiveChild(child) != session)
+            throw new IOException("Child session changed.");
+        return Registry.Users.OpenSubKey(child.Value, writable)
+            ?? throw new IOException("Child profile unavailable.");
+    }
+
+    private Dictionary<string, object> Read()
+    {
+        using var profile = OpenProfile(false);
+        using var key = profile.OpenSubKey(ChromeStore.Path);
+        return key == null ? new() : new ChromeStore(key).Read();
+    }
+
+    IReadOnlyDictionary<string, object> IEnforcement.Read() => Read();
     void IEnforcement.CloseChrome() => platform.CloseChrome();
     public void CloseAfterFault()
     {
@@ -52,7 +67,7 @@ internal sealed class ChildChrome(SecurityIdentifier child, string folder, Windo
         platform.CloseChrome();
     }
     void IEnforcement.LaunchChrome() => platform.LaunchChrome(startUrls);
-    void IEnforcement.Write(IReadOnlyDictionary<string, object?> edits) => ApplyEdits(edits, store!.Read());
+    void IEnforcement.Write(IReadOnlyDictionary<string, object?> edits) => ApplyEdits(edits, Read());
 
     private void ApplyEdits(IReadOnlyDictionary<string, object?> edits, Dictionary<string, object> current)
     {
@@ -60,22 +75,16 @@ internal sealed class ChildChrome(SecurityIdentifier child, string folder, Windo
         var saved = new Dictionary<string, object?>(originals!);
         foreach (var key in edits.Keys) saved.TryAdd(key, current.GetValueOrDefault(key));
         if (saved.Count != originals!.Count) Save(saved);
-        store!.Write(edits);
+        using var profile = OpenProfile(true);
+        using var chrome = profile.CreateSubKey(ChromeStore.Path);
+        new ChromeStore(chrome).Write(edits);
     }
 
     public void Reconcile(ChromePolicy? policy, bool littleFox, bool recovery = false)
     {
+        if (!recovery && !platform.Session.HasValue) return;
         originals ??= Load();
         if (policy == null && !littleFox && originals.Count == 0 && coordinator == null) return;
-        using var profile = Registry.Users.OpenSubKey(child.Value, true);
-        if (profile == null)
-        {
-            if (platform.Session.HasValue || recovery) throw new IOException("Child profile unavailable.");
-            coordinator = null;
-            return;
-        }
-        using var key = profile.CreateSubKey(ChromeStore.Path);
-        store = new ChromeStore(key);
         if (policy != null)
         {
             using var machine = Registry.LocalMachine.OpenSubKey(ChromeStore.Path);
@@ -89,7 +98,7 @@ internal sealed class ChildChrome(SecurityIdentifier child, string folder, Windo
 
         // Restore only the entries we changed. Leave the Little Fox exception in the child profile
         // between assignments, even when the homework switch is off.
-        var current = store.Read();
+        var current = Read();
         var desired = new Dictionary<string, object?>(originals);
         var keep = new Dictionary<string, object?>();
         if (littleFox)
@@ -117,7 +126,7 @@ internal sealed class ChildChrome(SecurityIdentifier child, string folder, Windo
         if (edits.Count > 0)
         {
             ApplyEdits(edits, current);
-            var actual = store.Read();
+            var actual = Read();
             if (edits.Any(p => !Equals(actual.GetValueOrDefault(p.Key), p.Value)))
                 throw new IOException("Child Chrome restore failed.");
         }

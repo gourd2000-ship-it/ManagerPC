@@ -25,6 +25,7 @@ public sealed class FamilySession
     private long lastStamp, pendingTicks, lastAwake;
     private long? lastStandbyStamp;
     public Func<long>? AwakeTicks { get; init; }
+    internal Func<DateTimeOffset, TimeSpan, TimeSpan, bool>? ConfirmTimeSync { get; init; }
     private DateTimeOffset lastUtc, checkpoint;
     private FamilyStatus? previous;
     private static readonly JsonSerializerOptions Web = JsonSerializerOptions.Web;
@@ -229,19 +230,21 @@ public sealed class FamilySession
         }
     }
     public FamilyStatus Snapshot() { lock (gate) return Tick(active); }
-    private bool ClockChanged(long stamp, TimeSpan delta, TimeSpan elapsed, bool dateReversed)
+    private const double MaxStartupForwardDays = 90;
+    private bool ClockChanged(DateTimeOffset now, long stamp, TimeSpan delta, TimeSpan elapsed, bool dateReversed)
     {
         if (dateReversed) return true;
-        if (!initialized) return delta < TimeSpan.Zero || delta.TotalDays > 2;
+        if (!initialized) return delta < TimeSpan.Zero || delta.TotalDays > MaxStartupForwardDays;
         var skew = elapsed - delta;
         if (Math.Abs(skew.TotalSeconds) > 120) return true;
         if (delta >= TimeSpan.Zero) return false;
 
         // Windows can step UTC back when synchronizing in Modern Standby or soon after
         // wake. Bound the actual correction (including elapsed time), not just the UTC step.
-        return lastStandbyStamp is not long standby ||
-            clock.GetElapsedTime(standby, stamp) > TimeSpan.FromMinutes(2) ||
-            skew > TimeSpan.FromSeconds(5);
+        if (lastStandbyStamp is long standby && clock.GetElapsedTime(standby, stamp) <= TimeSpan.FromMinutes(2)
+            && skew <= TimeSpan.FromSeconds(5)) return false;
+        // Outside the existing wake tolerance, require evidence of this exact Windows time step.
+        return skew > TimeSpan.FromSeconds(30) || ConfirmTimeSync?.Invoke(now, elapsed, skew) != true;
     }
 
     public FamilyStatus Tick(bool isActive, bool flush = false, bool? parentConsole = null)
@@ -261,17 +264,36 @@ public sealed class FamilySession
                 : elapsed;
             var suspended = elapsed - visible > TimeSpan.FromMilliseconds(100);
             if (suspended) lastStandbyStamp = stamp;
-            if (!hold && ClockChanged(stamp, delta, elapsed, date < oldDate))
+            if (!hold && ClockChanged(now, stamp, delta, elapsed, date < oldDate))
             {
-                hold = true; Set("hold", "1");
+                hold = true;
+                var details = $"clock-hold initialized={initialized} dateReversed={date < oldDate} " +
+                    $"deltaMs={(long)delta.TotalMilliseconds} elapsedMs={(long)elapsed.TotalMilliseconds} " +
+                    $"skewMs={(long)(elapsed - delta).TotalMilliseconds}";
+                Ledger.Write(db, l =>
+                {
+                    Put(l, "hold", "1");
+                    l.Record(AuditKind.ClockHoldTriggered, now);
+                    l.Execute("INSERT INTO policy_diagnostics(occurred_utc,details) VALUES($p0,$p1)",
+                        now.UtcDateTime.ToString("O"), details);
+                    l.Execute("DELETE FROM policy_diagnostics WHERE id <= (SELECT max(id) FROM policy_diagnostics) - $p0",
+                        PolicyLog.Capacity);
+                    return true;
+                });
             }
-            var sleep = !hold && suspended && previous?.Homework is { PausedAt: null }
-                ? elapsed - visible : TimeSpan.Zero;
+            // A verified backward step must not add time to a running assignment.
+            // Move its UTC deadline so only the visible monotonic interval is spent.
+            var deadlineShift = TimeSpan.Zero;
+            if (!hold && previous?.Homework is { PausedAt: null })
+            {
+                if (delta < TimeSpan.Zero) deadlineShift = delta - visible;
+                else if (suspended) deadlineShift = elapsed - visible;
+            }
             // Only the session monitor can confirm a locked child or an unlocked return.
             // Reads (including a status request racing resume) preserve the current pause.
             bool? pause = Fault != null || parentConsole == true ? true :
                 parentConsole == false ? !isActive : null;
-            var g = grants.Status(pause, now, sleep);
+            var g = grants.Status(pause, now, deadlineShift);
             var charge = initialized && active && previous?.Mode == OperatingMode.General && !hold;
             // A sleep interval may span midnight. Split the awake interval only once.
             var beforeBoundary = rollover ? TimeSpan.FromDays(1) - lastUtc.ToOffset(TimeSpan.FromHours(9)).TimeOfDay : visible;
@@ -314,7 +336,8 @@ public sealed class FamilySession
                 OperatingMode.General => Math.Min(remaining, window),
                 _ => 0
             };
-            if (!initialized || flush || active != isActive || mode != previous?.Mode || hold != previous?.ClockHold ||
+            // A restart before the next checkpoint must not mistake a corrected clock for another rollback.
+            if (!initialized || flush || delta < TimeSpan.Zero || active != isActive || mode != previous?.Mode || hold != previous?.ClockHold ||
                 pendingTicks >= 30 * TimeSpan.TicksPerSecond || now - checkpoint >= TimeSpan.FromSeconds(30))
                 Persist(date, now, false, usage);
             active = isActive; lastAwake = awake; lastStamp = stamp; lastUtc = now; initialized = true;

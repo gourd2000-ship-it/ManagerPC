@@ -120,6 +120,9 @@ public class EnforcementTests
     {
         Assert.False(AppDecision.CanClose(@"C:\Windows\System32\vendor.exe", @"C:\Windows"));
         Assert.False(AppDecision.CanClose(@"C:\Windows\SystemApps\Shell\Shell.exe", @"C:\Windows"));
+        Assert.False(AppDecision.CanClose(@"C:\Program Files\Common Files\microsoft shared\ink\TabTip.exe",
+            @"C:\Windows", @"C:\Program Files"));
+        Assert.True(AppDecision.CanClose(@"C:\Users\Example\TabTip.exe", @"C:\Windows", @"C:\Program Files"));
         Assert.True(AppDecision.CanClose(@"C:\Users\Example\game.exe", @"C:\Windows"));
     }
     [Fact]

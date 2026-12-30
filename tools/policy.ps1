@@ -89,9 +89,14 @@ function Get-InstallAccounts {
 }
 function Use-ChildHive {
     param([string]$Sid,[scriptblock]$Work)
+    # After a failed sign-in HKU may still contain the old hive while ProfileList points to TEMP.
+    $profileKey="HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$Sid"
+    if(Test-Path -LiteralPath "$profileKey.bak"){
+        throw 'Windows has backed up the child profile. Restart Windows and verify the original child sign-in before changing policies.'
+    }
     $loaded=[Microsoft.Win32.Registry]::Users.GetSubKeyNames() -contains $Sid
     if(!$loaded){
-        $profile=Get-ItemPropertyValue -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$Sid" -Name ProfileImagePath
+        $profile=Get-ItemPropertyValue -LiteralPath $profileKey -Name ProfileImagePath
         & "$env:SystemRoot\System32\reg.exe" load "HKU\$Sid" "$profile\NTUSER.DAT" | Out-Null
         if($LASTEXITCODE){throw 'Child profile cannot be loaded.'}
     }
@@ -100,5 +105,18 @@ function Use-ChildHive {
             & "$env:SystemRoot\System32\reg.exe" unload "HKU\$Sid" | Out-Null
             if($LASTEXITCODE){throw 'Could not unload child profile.'}
         }
+    }
+}
+function Remove-StaleUpdateStages {
+    param([string]$Root=$Product,[string]$CurrentStage)
+    if(!(Test-Path -LiteralPath $Root -PathType Container)){return}
+    $prefix=[IO.Path]::GetFullPath($Root).TrimEnd('\')+'\'
+    foreach($dir in Get-ChildItem -LiteralPath $Root -Directory -Filter 'Update-*' -ErrorAction SilentlyContinue){
+        if($dir.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)){continue}
+        $full=[IO.Path]::GetFullPath($dir.FullName)
+        if(!$full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){continue}
+        $isCurrent=$CurrentStage -and $full.Equals([IO.Path]::GetFullPath($CurrentStage),[StringComparison]::OrdinalIgnoreCase)
+        if(!$isCurrent -and (Test-Path -LiteralPath (Join-Path $full 'failure.log'))){continue}
+        Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
