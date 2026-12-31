@@ -48,13 +48,31 @@ internal sealed class PolicyLog(Database db, TimeProvider clock)
             $"target={state.TargetMode} mode={state.Mode} homeworkLimit={state.HomeworkLimit} enforcing={state.Enforcing} " +
             $"stopped={state.Stopped} clockHold={state.ClockHold} paused={state.TimerPaused} " +
             $"homeworkSeconds={seconds} generalSeconds={state.Remaining}";
-        Ledger.Write(db, ledger =>
+        Ledger.Write(db, ledger => { Append(ledger, now, text); return true; });
+    }
+
+    internal static void RecordClock(Ledger ledger, DateTimeOffset now, string details)
+    {
+        try
         {
-            ledger.Execute("INSERT INTO policy_diagnostics(occurred_utc,details) VALUES($p0,$p1)",
-                now.ToString("O", CultureInfo.InvariantCulture), text);
-            ledger.Execute("DELETE FROM policy_diagnostics WHERE id <= (SELECT max(id) FROM policy_diagnostics) - $p0", Capacity);
-            return true;
-        });
+            // Older versions stored only the hold flag. Log its discovery once,
+            // without using the restart time as the original trigger time.
+            if (details == "clock-restored" && ledger.Scalar("""
+                SELECT details FROM policy_diagnostics WHERE details GLOB 'clock-*' ORDER BY id DESC LIMIT 1
+                """) is "clock-restored") return;
+            Append(ledger, now, details);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // Failure of the optional diagnostic log must not block the hold or parent recovery.
+        }
+    }
+
+    private static void Append(Ledger ledger, DateTimeOffset now, string details)
+    {
+        ledger.Execute("INSERT INTO policy_diagnostics(occurred_utc,details) VALUES($p0,$p1)",
+            now.ToString("O", CultureInfo.InvariantCulture), details);
+        ledger.Execute("DELETE FROM policy_diagnostics WHERE id <= (SELECT max(id) FROM policy_diagnostics) - $p0", Capacity);
     }
 
     internal static PolicyDiagnostic[] Read(Database db)

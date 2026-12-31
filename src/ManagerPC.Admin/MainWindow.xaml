@@ -10,7 +10,10 @@
  <StackPanel><TextBlock Text="MANAGER PC     /     부모 관리" Foreground="#186B60" FontWeight="Bold"/>
  <TextBlock x:Name="TitleLine" FontSize="23" FontWeight="Bold" Text="자녀 계정 확인 중"/></StackPanel></DockPanel>
  <Border Background="#143E40" CornerRadius="13" Padding="18,12" Margin="0,18,0,18">
- <DockPanel><Button x:Name="Stop" DockPanel.Dock="Right" Click="Pause" Background="#AB4334" Content="사용 중지"/>
+ <DockPanel><StackPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+ <Button Content="시계 확인 후 보류 해제" x:Name="Clock" Click="Confirm" Background="#946020" Visibility="Collapsed"/>
+ <Button x:Name="Stop" Click="Pause" Background="#AB4334" Content="사용 중지" HorizontalAlignment="Right"/>
+ </StackPanel>
  <StackPanel><TextBlock x:Name="Summary" Foreground="White" FontSize="18" FontWeight="Bold" TextWrapping="Wrap" Text="연결 대기"/>
  <TextBlock x:Name="Detail" Foreground="#CAEBDB" Margin="0,4,0,0" TextWrapping="Wrap"/></StackPanel></DockPanel></Border>
  </StackPanel>
@@ -20,7 +23,7 @@
  <TextBlock DockPanel.Dock="Top" Text="한도는 하루 기준입니다. 오늘 기본 시간은 저장할 때 새로 시작할 수 있습니다. 종일 허용은 00:00 ~ 24:00입니다." Margin="0,0,0,6" TextWrapping="Wrap"/>
  <TextBlock DockPanel.Dock="Top" x:Name="BudgetSummary" FontWeight="SemiBold" Margin="0,0,0,8" TextWrapping="Wrap"/>
  <WrapPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
- <Button Content="일정 저장" Click="SaveDays"/><Button Content="시계 확인 후 보류 해제" x:Name="Clock" Click="Confirm" Background="#946020" Visibility="Collapsed"/>
+ <Button Content="일정 저장" Click="SaveDays"/>
  </WrapPanel>
  <DataGrid x:Name="Plans" MinColumnWidth="128" RowHeight="26" CanUserSortColumns="False"><DataGrid.Columns>
  <DataGridTextColumn Width="*" Header="요일" Binding="{Binding Day}" IsReadOnly="True"/>
@@ -109,7 +112,7 @@
  </DockPanel></TabItem>
  <TabItem Header="상세 진단" x:Name="DiagnosticsTab">
  <DockPanel>
- <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Text="제한 적용 오류와 복구 내역을 이 PC에 자동으로 저장합니다. 최근 200건을 한국 시간 기준으로 보여 줍니다."/>
+ <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Text="시계 보류와 제한 적용 오류, 복구 내역을 이 PC에 자동으로 저장합니다. 최근 200건을 한국 시간 기준으로 보여 줍니다."/>
  <WrapPanel DockPanel.Dock="Top" Margin="0,8">
  <Button Content="로그 새로 고침" Click="RefreshDiagnostics"/>
  <Button x:Name="SaveLog" Content="텍스트 파일로 저장" IsEnabled="False" Click="SaveDiagnostics"/>

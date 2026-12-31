@@ -60,6 +60,7 @@ public partial class MainWindow : Window
     private void Disconnected()
     {
         Summary.Text = "서비스 연결 끊김";
+        Clock.Visibility = Visibility.Collapsed;
         Detail.Text = "연결을 다시 시도하고 있습니다. 서비스와 부모 계정을 확인하세요.";
         Tabs.IsEnabled = Stop.IsEnabled = TimeLimit.IsEnabled = false;
         Secret.Clear();
@@ -92,10 +93,12 @@ public partial class MainWindow : Window
         SaveLog.IsEnabled = false;
         DiagnosticText.Clear();
         var rows = await client.Diagnostics();
-        DiagnosticText.Text = rows.Length == 0 ? "기록된 제한 적용 오류가 없습니다." :
+        DiagnosticText.Text = rows.Length == 0 ? "기록된 시계 보류나 제한 적용 오류가 없습니다." :
             string.Join("\r\n\r\n", rows.Select(row =>
             {
                 var title = row.Details.StartsWith("recovered", StringComparison.Ordinal) ? "서비스 오류 해제" :
+                    row.Details == "clock-restored" ? "서비스 시작 시 이전 시계 보류 확인 (최초 발생 시각과 다를 수 있음)" :
+                    row.Details == "clock-confirmed" ? "부모 확인으로 시계 보류 해제" :
                     row.Details.StartsWith("clock-hold", StringComparison.Ordinal) ? "시계 보류 발동" :
                     row.Details.Contains("stage=fallback-", StringComparison.Ordinal) ? "대기 전환 중 추가 오류" :
                     row.Details.Contains(" native=5 ", StringComparison.Ordinal) ? "Windows 접근 거부" : "제한 적용 오류";
@@ -170,6 +173,12 @@ public partial class MainWindow : Window
         }
         Stop.Content = (stopped = info.Stopped) ? "중지 해제" : "사용 중지";
         Clock.Visibility = info.ClockHold ? Visibility.Visible : Visibility.Collapsed;
+        if (info.ClockHold)
+        {
+            Detail.Text = (info.ClockHoldRestored ? "이전에 걸린 시계 보류가 유지되고 있습니다. " : "") +
+                "Windows 날짜와 시간이 맞으면 ‘시계 확인 후 보류 해제’를 누르세요." +
+                (info.Fault == null ? "" : $"\n{info.Fault}");
+        }
         if (reload || reconnect || first) Sites.ItemsSource = info.Sites;
         if (first || Plans.ItemsSource == null)
             Plans.ItemsSource = info.Week.Select((d, i) => new Row(i, d)).ToList();
@@ -221,7 +230,9 @@ public partial class MainWindow : Window
     }
     async void Confirm(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, "Windows 날짜와 시간을 확인하셨나요? 기존 숙제는 취소됩니다.", "시계 확인", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+        if (MessageBox.Show(this, $"현재 PC 시각은 {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}입니다.\n" +
+            "날짜와 시간이 맞으면 보류를 해제할까요? 진행 중인 숙제는 취소됩니다.", "시계 확인",
+            MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
             await Run(() => Change(new { action = "confirmClock" }));
     }
     async void SaveDays(object sender, RoutedEventArgs e) => await Run(async () =>

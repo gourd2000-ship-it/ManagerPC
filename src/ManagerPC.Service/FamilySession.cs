@@ -21,7 +21,7 @@ public sealed class FamilySession
     internal GrantHandler Handler => grants;
     private DayPlan[] week;
     private SiteConfiguration rules;
-    private bool stopped, hold, active, initialized, timeLimit, homeworkLimit;
+    private bool stopped, hold, restoredHold, active, initialized, timeLimit, homeworkLimit;
     private long lastStamp, pendingTicks, lastAwake;
     private long? lastStandbyStamp;
     public Func<long>? AwakeTicks { get; init; }
@@ -43,11 +43,13 @@ public sealed class FamilySession
         var saved = Ledger.Write(db, l =>
         {
             string? Read(string key) => (string?)l.Scalar("SELECT value FROM settings WHERE key=$p0", key);
-            return (Week: Read("week"), Stop: Read("stop"), Hold: Read("hold"), When: Read("clock"),
+            var savedHold = Read("hold") == "1";
+            if (savedHold) PolicyLog.RecordClock(l, clock.GetUtcNow(), "clock-restored");
+            return (Week: Read("week"), Stop: Read("stop"), Hold: savedHold, When: Read("clock"),
                 Rules: Read("rules"), Fraction: Read("fraction"), TimeLimit: Read("timeLimit"),
                 HomeworkLimit: Read("homeworkLimit"));
         });
-        stopped = saved.Stop == "1"; hold = saved.Hold == "1";
+        stopped = saved.Stop == "1"; hold = restoredHold = saved.Hold;
         timeLimit = saved.TimeLimit == "1";
         homeworkLimit = saved.HomeworkLimit == null ? defaultHomeworkLimit : saved.HomeworkLimit == "1";
         week = saved.Week == null ? Week.Uniform(0, 0, 1440) : JsonSerializer.Deserialize<DayPlan[]>(saved.Week)!;
@@ -165,14 +167,19 @@ public sealed class FamilySession
     {
         lock (gate)
         {
-            lastUtc = clock.GetUtcNow(); lastStamp = clock.GetTimestamp();
+            // A duplicate confirmation must not cancel homework started after recovery.
+            if (!hold) return;
+            var now = clock.GetUtcNow();
+            var stamp = clock.GetTimestamp();
             Ledger.Write(db, l =>
             {
-                Put(l, "hold", "0"); Put(l, "clock", lastUtc.ToString("O"));
+                Put(l, "hold", "0"); Put(l, "clock", now.ToString("O"));
                 l.Execute("DELETE FROM settings WHERE key='homework'");
-                return l.Record(AuditKind.ClockConfirmed, lastUtc);
+                PolicyLog.RecordClock(l, now, "clock-confirmed");
+                return l.Record(AuditKind.ClockConfirmed, now);
             });
-            hold = false; previous = null; Tick(active, true);
+            lastUtc = now; lastStamp = stamp;
+            hold = restoredHold = false; previous = null; Tick(active, true);
         }
     }
     public void Schedule(DayPlan[] days, DateOnly? restartBaseOn = null)
@@ -266,7 +273,6 @@ public sealed class FamilySession
             if (suspended) lastStandbyStamp = stamp;
             if (!hold && ClockChanged(now, stamp, delta, elapsed, date < oldDate))
             {
-                hold = true;
                 var details = $"clock-hold initialized={initialized} dateReversed={date < oldDate} " +
                     $"deltaMs={(long)delta.TotalMilliseconds} elapsedMs={(long)elapsed.TotalMilliseconds} " +
                     $"skewMs={(long)(elapsed - delta).TotalMilliseconds}";
@@ -274,12 +280,10 @@ public sealed class FamilySession
                 {
                     Put(l, "hold", "1");
                     l.Record(AuditKind.ClockHoldTriggered, now);
-                    l.Execute("INSERT INTO policy_diagnostics(occurred_utc,details) VALUES($p0,$p1)",
-                        now.UtcDateTime.ToString("O"), details);
-                    l.Execute("DELETE FROM policy_diagnostics WHERE id <= (SELECT max(id) FROM policy_diagnostics) - $p0",
-                        PolicyLog.Capacity);
+                    PolicyLog.RecordClock(l, now, details);
                     return true;
                 });
+                hold = true;
             }
             // A verified backward step must not add time to a running assignment.
             // Move its UTC deadline so only the visible monotonic interval is spent.
@@ -350,7 +354,8 @@ public sealed class FamilySession
                 week.ToArray(), child, Enforcing || timed, Fault, g.ExtraSeconds, timed, CanChangeTimeLimit,
                 CanChangeHomeworkLimit && homeworkLimit && g.Configured, CanChangeHomeworkLimit)
                 {
-                    TargetMode = target, Reporting = activity.Enabled, SampleFocus = sample, ReportingError = reportingError,
+                    TargetMode = target, ClockHoldRestored = restoredHold,
+                    Reporting = activity.Enabled, SampleFocus = sample, ReportingError = reportingError,
                     BudgetDate = date, UsedSeconds = usage.Total, BaseUsedSeconds = usage.BaseUsed,
                     ExtraRemainingSeconds = Math.Max(0, g.ExtraSeconds - usage.ExtraUsed),
                     TimerPaused = mode == OperatingMode.General ? !active : g.Homework?.PausedAt != null

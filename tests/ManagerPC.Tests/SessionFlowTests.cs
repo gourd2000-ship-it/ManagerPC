@@ -580,6 +580,86 @@ public class SessionFlowTests : IDisposable
         Assert.True(Open().Tick(true).ClockHold);
     }
 
+    [Theory]
+    [InlineData("2026-12-27T01:38:25.228Z", "2026-12-27T01:38:30.566Z", 2902750)]
+    [InlineData("2026-12-30T07:07:19.823Z", "2026-12-30T07:07:22.754Z", 80850328)]
+    [InlineData("2026-12-31T09:32:02.127Z", "2026-12-31T09:32:05.724Z", 2259906)]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void MatchingWindowsTimeEventsDoNotLockOrExtendUsage(string after, string before, int tick)
+    {
+        // Replay a one-second poll spanning a real Windows event 261.
+        clock.Utc = DateTimeOffset.Parse(before).AddMilliseconds(-700);
+        var timed = new FamilySession(db, folder.FullName, clock)
+        {
+            ConfirmTimeSync = (now, elapsed, skew) => Service.Windows.WindowsTimeSync.Matches(
+                now, elapsed, skew, (ulong)tick + 300, after, before, (ulong)tick)
+        };
+        timed.Tick(true);
+        Advance(1);
+        clock.Utc = DateTimeOffset.Parse(after).AddMilliseconds(300);
+        var result = timed.Tick(true);
+        Assert.False(result.ClockHold);
+        Assert.Equal(59, result.Remaining);
+        Assert.Equal(OperatingMode.General, Open().Tick(true).Mode);
+    }
+
+    [Fact]
+    public void LegacyHoldIsReportedOnceAndConfirmationSurvivesRestartWithoutResettingUsage()
+    {
+        session.Tick(true);
+        Advance(7);
+        session.Tick(false, true);
+        Ledger.Write(db, ledger =>
+        {
+            ledger.Execute("INSERT OR REPLACE INTO settings(key,value) VALUES('hold','1')");
+            return true;
+        });
+        var updated = Open();
+        Assert.True(updated.Tick(true).ClockHoldRestored);
+        Assert.Equal(OperatingMode.Waiting, updated.Snapshot().Mode);
+        Advance(1);
+        var rebooted = Open();
+        Assert.True(rebooted.Tick(true).ClockHold);
+        Assert.Equal("clock-restored", Assert.Single(rebooted.Diagnostics()).Details);
+        Assert.DoesNotContain(rebooted.Audit(), a => a.Kind == AuditKind.ClockHoldTriggered);
+
+        rebooted.ConfirmClock();
+        var recovered = Open();
+        var state = recovered.Tick(true);
+        Assert.False(state.ClockHold);
+        Assert.False(state.ClockHoldRestored);
+        Assert.Equal(OperatingMode.General, state.Mode);
+        Assert.Equal(53, state.Remaining);
+        Assert.Equal("clock-confirmed", recovered.Diagnostics()[0].Details);
+        recovered.Import(Sites);
+        Assert.Equal(GrantResult.Granted, recovered.Grant(new(Guid.NewGuid(), GrantKind.Homework, 1, ["art"], false), ""));
+        recovered.ConfirmClock();
+        Assert.Equal(OperatingMode.Homework, recovered.Snapshot().Mode);
+        Assert.Single(recovered.Audit(), a => a.Kind == AuditKind.ClockConfirmed);
+
+        clock.Utc = clock.Utc.AddSeconds(-1);
+        var next = recovered.Tick(true);
+        Assert.True(next.ClockHold);
+        Assert.False(next.ClockHoldRestored);
+        Assert.True(Open().Snapshot().ClockHoldRestored);
+        Assert.Equal(2, recovered.Diagnostics().Count(d => d.Details == "clock-restored"));
+    }
+
+    [Fact]
+    public void ClockHoldAndParentRecoveryStillWorkWithoutTheDiagnosticTable()
+    {
+        Ledger.Write(db, ledger => { ledger.Execute("DROP TABLE policy_diagnostics"); return true; });
+        session.Tick(true);
+        clock.Utc = clock.Utc.AddSeconds(-1);
+        Assert.True(session.Tick(true).ClockHold);
+        var restored = Open();
+        Assert.True(restored.Tick(true).ClockHoldRestored);
+        restored.ConfirmClock();
+        Assert.False(Open().Tick(true).ClockHold);
+        Assert.Contains(restored.Audit(), a => a.Kind == AuditKind.ClockHoldTriggered);
+        Assert.Contains(restored.Audit(), a => a.Kind == AuditKind.ClockConfirmed);
+    }
+
     [Fact]
     public void ClockRollbackHoldPersistsAcrossTinyBackwardsJumps()
     {

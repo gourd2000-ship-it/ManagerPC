@@ -153,11 +153,14 @@ public partial class MainWindow : Window
                 studying ? "숙제 전용 제한 켜짐" :
                 s.HomeworkLimit && !s.Enforcing ? "숙제 중에만 제한" :
                 s.TimeLimitOnly ? "시간 제한 켜짐" : managed ? "서비스 연결됨" : "관찰 모드";
-            Help.Text = managed && s.Mode == OperatingMode.Waiting ?
-                (s.ClockHold && !s.Stopped && s.Fault == null ? "부모님께 Windows 날짜와 시간을 확인한 뒤 부모 관리에서 ‘시계 확인 후 보류 해제’를 눌러 달라고 하세요. " :
-                s.Fault != null && s.Homework != null ? "숙제 시간이 멈췄어요. ‘숙제 완료’를 눌러 끝낼 수 있어요. " :
+            const string switchAccount = "계정을 바꾸려면 Ctrl + Alt + Del을 누르고 사용자 전환을 선택하세요.";
+            Help.Text = s.ClockHold && !s.Stopped && s.Fault == null ?
+                (s.ClockHoldRestored ? "이전부터 부모님 확인을 기다리고 있어요. " : "") +
+                "부모님께 Windows 날짜와 시간을 확인한 뒤 부모 관리에서 ‘시계 확인 후 보류 해제’를 눌러 달라고 하세요. " + switchAccount :
+                managed && s.Mode == OperatingMode.Waiting ?
+                (s.Fault != null && s.Homework != null ? "숙제 시간이 멈췄어요. ‘숙제 완료’를 눌러 끝낼 수 있어요. " :
                 s.HomeworkLimit && !s.Stopped && !s.ClockHold && s.Fault == null ? "숙제를 시작하거나 부모에게 일반 시간 추가를 요청하세요. " : "") +
-                "계정을 바꾸려면 Ctrl + Alt + Del을 누르고 사용자 전환을 선택하세요." :
+                switchAccount :
                 studying ? "Chrome에서 승인된 학습 사이트만 사용할 수 있어요. 숙제가 끝나기 전에 저장하세요." :
                 managed ? "시간이 끝나면 앱이 닫힐 수 있으니 미리 저장하세요." : "현재는 앱과 브라우저를 제한하지 않습니다.";
             var next = s.Sites.Where(x => x.Enabled).ToArray();
