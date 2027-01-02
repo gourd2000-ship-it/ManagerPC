@@ -216,12 +216,27 @@ public class WindowsTests
             Assert.Equal(Visibility.Visible, export.Visibility);
             Assert.False(export.IsChecked);
             export.IsChecked = true;
+            for (var i = 0; i < 100; i++)
+                db.WriteAudit(AuditKind.ClockConfirmed, clock.GetUtcNow());
             ((PasswordBox)agent.FindName("Secret")).Password = "test-only";
             await agent.SubmitAsync();
             Assert.True(family.Snapshot().Homework!.Export);
             Assert.Equal(120, family.Snapshot().Remaining);
             var history = await new FamilyClient(true, suffix, me.User!).Audit();
             Assert.Contains(history, x => x.Export && x.SiteIds.Contains("canva"));
+            // The checkbox binding runs during layout, after the audit request completes.
+            var tabs = (TabControl)admin.FindName("Tabs");
+            tabs.SelectedIndex = 2;
+            ((Button)admin.FindName("AuditButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            while (!admin.IsEnabled) await Task.Delay(10, stop.Token);
+            Capture(admin, "audit");
+            await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+            var historyGrid = (DataGrid)admin.FindName("HistoryGrid");
+            Assert.Equal(100, historyGrid.Items.Count);
+            var exportColumn = Assert.Single(historyGrid.Columns.OfType<DataGridCheckBoxColumn>());
+            Assert.True(Assert.IsType<CheckBox>(exportColumn.GetCellContent(historyGrid.Items[0])).IsChecked);
+            Assert.False(Assert.IsType<CheckBox>(exportColumn.GetCellContent(historyGrid.Items[1])).IsChecked);
+            tabs.SelectedIndex = 0;
             Capture(agent, "homework");
             family.Tick(false, parentConsole: true);
             await admin.RefreshAsync();

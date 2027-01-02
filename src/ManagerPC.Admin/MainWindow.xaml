@@ -49,14 +49,14 @@
  <DataGridTextColumn Width="*" Header="마이크" Binding="{Binding Microphone}"/>
  </DataGrid.Columns></DataGrid></DockPanel></TabItem>
  <TabItem Header="승인 내역"><DockPanel>
- <Button DockPanel.Dock="Top" Click="LoadAudit" Content="최근 100건 조회" HorizontalAlignment="Left"/>
+ <Button x:Name="AuditButton" DockPanel.Dock="Top" Click="LoadAudit" Content="최근 100건 조회" HorizontalAlignment="Left"/>
  <DataGrid x:Name="HistoryGrid" MinColumnWidth="90" IsReadOnly="True"><DataGrid.Columns>
  <DataGridTextColumn Width="155" Header="한국 시간" Binding="{Binding At}"/>
  <DataGridTextColumn Width="*" Header="구분" Binding="{Binding Event}"/>
  <DataGridTextColumn Width="*" Header="작업" Binding="{Binding Action}"/>
  <DataGridTextColumn Width="50" MinWidth="40" Header="분" Binding="{Binding Minutes}"/>
  <DataGridTextColumn Width="*" Header="사이트" Binding="{Binding Sites}"/>
- <DataGridCheckBoxColumn Width="80" MinWidth="72" Header="내보내기" Binding="{Binding Export}"/>
+ <DataGridCheckBoxColumn Width="80" MinWidth="72" Header="내보내기" Binding="{Binding Export, Mode=OneWay}"/>
  </DataGrid.Columns></DataGrid></DockPanel></TabItem>
  <TabItem Header="부모 암호"><StackPanel MaxWidth="400" HorizontalAlignment="Left">
  <TextBlock Margin="0,6,0,20" TextWrapping="Wrap" Text="Windows 로그인과 다른 전용 암호를 정하세요. 암호를 변경하면 기존 숙제 승인과 오늘의 추가 시간이 취소됩니다."/>
